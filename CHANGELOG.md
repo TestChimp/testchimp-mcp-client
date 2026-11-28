@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## 2.0.8
+
+### Added
+
+- `get-feature-flag-setup-status` — `POST /api/mcp/get_feature_flag_setup_status`. Read-only. Whether a flag provider is connected and synced, whether tests have reported flag evaluations, `sourcesSeen` (FRONTEND / BACKEND / FORCED; BACKEND missing usually means `TESTCHIMP_FLAG_ECHO` is off in the test environment), observed and unmapped flag keys, plus `settingsUrl` (Project settings > Integrations > Feature flags) for the user to connect the provider. Never returns credentials; agents never handle provider credentials. CLI: `testchimp get-feature-flag-setup-status`.
+- `get-feature-flag-coverage` — `POST /api/mcp/get_feature_flag_coverage`. Read-only. Per-story feature flag arm coverage (`ARM_TESTED`, `ARM_TESTED_FORCED`, `ARM_UNTESTED`, `ARM_IGNORED`) with linked scenarios and covering tests. Untested arms only by default (`untestedOnly`), 20 stories by default (`maxStories`, max 100). Filters: `scopes` (plan FileScope), `storyOrdinalIds`, `branchName`, `environment`, `release`, `windowStartMillis` / `windowEndMillis`. CLI: `testchimp get-feature-flag-coverage --story-ordinal-ids 12,13 [--folder-path plans/stories/checkout] [--branch-name] [--environment] [--release] [--window-start-millis] [--window-end-millis] [--all-arms] [--max-stories]`.
+- `set-story-feature-flag-relevance` — `POST /api/mcp/set_story_feature_flag_relevance`. Mutating, idempotent. `PINNED` makes a flag relevant to a story before any test runs it, `EXCLUDED` hides it, `AUTO` removes the override. CLI: `testchimp set-story-feature-flag-relevance --story-ordinal-id 12 --flag-key new-checkout --state PINNED`.
+
+Tool count is now 96. Needs a backend with the three endpoints. `server.json` version is 2.0.8. Do not run `mcp-publisher` from this change.
+
 ## 2.0.7
 
 ### Added

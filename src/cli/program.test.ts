@@ -134,3 +134,56 @@ describe("CLI release version flags", () => {
     }
   });
 });
+
+describe("CLI feature flag coverage commands", () => {
+  it("registers get-feature-flag-coverage options including --story-ordinal-ids and --release", () => {
+    const program = buildCliProgram();
+    const flags = optionFlags(program, "get-feature-flag-coverage");
+    for (const expected of [
+      "--story-ordinal-ids <csv>",
+      "--branch-name <s>",
+      "--environment <s>",
+      "--release <label>",
+      "--window-start-millis <ms>",
+      "--window-end-millis <ms>",
+      "--all-arms",
+      "--max-stories <n>",
+      "--folder-path <path>",
+      "--json-input <json>",
+    ]) {
+      assert.ok(flags.some((f) => f.startsWith(expected.split(" ")[0])), `missing ${expected}`);
+    }
+    assert.ok(RELEASE_LABEL_COMMANDS.has("get-feature-flag-coverage"));
+  });
+
+  it("registers get-feature-flag-setup-status and set-story-feature-flag-relevance", () => {
+    const program = buildCliProgram();
+    releaseCommand(program, "get-feature-flag-setup-status");
+    const flags = optionFlags(program, "set-story-feature-flag-relevance");
+    for (const expected of ["--story-ordinal-id", "--story-id", "--flag-key", "--state"]) {
+      assert.ok(flags.some((f) => f.startsWith(expected)), `missing ${expected}`);
+    }
+  });
+
+  it("validates set-story-feature-flag-relevance input before calling the server", async () => {
+    for (const args of [
+      ["--story-ordinal-id", "5", "--flag-key", "f", "--state", "MAYBE"],
+      ["--story-ordinal-id", "5", "--state", "PINNED"],
+      ["--flag-key", "f", "--state", "PINNED"],
+      ["--story-ordinal-id", "5", "--flag-key", "f"],
+    ]) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      await assert.rejects(() => program.parseAsync(argv("set-story-feature-flag-relevance", ...args)), Error);
+    }
+  });
+
+  it("rejects --artifact-type without --folder-path", async () => {
+    const program = buildCliProgram();
+    program.exitOverride();
+    await assert.rejects(
+      () => program.parseAsync(argv("get-feature-flag-coverage", "--artifact-type", "USER_STORY_ARTIFACT")),
+      /--artifact-type requires --folder-path/,
+    );
+  });
+});

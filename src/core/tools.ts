@@ -1601,6 +1601,75 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    kebab: "get-feature-flag-setup-status",
+    description:
+      "Feature flag coverage setup status (read-only, never returns credentials): providerConnected, providerId, " +
+      "lastSyncAtMillis / lastSyncStatus (FF_SYNC_OK | FF_SYNC_FAILED), catalogFlagCount, anyEvaluationsIngested, " +
+      "lastEvaluationAtMillis, sourcesSeen (FRONTEND | BACKEND | FORCED, last 30 days; BACKEND missing usually means " +
+      "TESTCHIMP_FLAG_ECHO is off in the test environment), observedFlagKeys and observedUnmappedFlagKeys (flags seen on tests " +
+      "linked to no story; capped at 50), settingsUrl, coverageUrl. If the provider is not connected, give the user settingsUrl " +
+      "(Project settings > Integrations > Feature flags) so they connect it there. Never ask the user for provider credentials " +
+      "and never handle them yourself.",
+    inputSchema: S.getFeatureFlagSetupStatusInput,
+    execute: async (_args, { postMcp }) => postMcp("/api/mcp/get_feature_flag_setup_status", {}),
+  },
+  {
+    kebab: "get-feature-flag-coverage",
+    description:
+      "Feature flag arm coverage per user story (read-only). Each story lists its relevant flags and the status of each arm: " +
+      "ARM_TESTED, ARM_TESTED_FORCED, ARM_UNTESTED or ARM_IGNORED, with linkedScenarios and coveringTests (latestFailed). " +
+      "Defaults to untested arms only (untestedOnly=true: only stories with untested arms and only their untested arms; " +
+      "excluded/archived flags dropped); pass untestedOnly=false to see all arms. Filter with scopes (FileScope plan scope: " +
+      "folderPath[], ids[], artifactType), storyOrdinalIds (US-<n> numeric ids), branchName (unknown branch returns HTTP 400), " +
+      "environment, release, windowStartMillis/windowEndMillis (default last 30 days). maxStories defaults to 20 (max 100). " +
+      "Response also has matchingStoryCount, truncated, flagsRelevant, armsCovered, armsTotal, providerConnected, " +
+      "anyEvaluationsIngested, observedUnmappedFlagKeys and coverageUrl. Use get-feature-flag-setup-status when results are " +
+      "empty because the provider is not connected or no evaluations were ingested.",
+    inputSchema: S.getFeatureFlagCoverageInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.getFeatureFlagCoverageInput>;
+      const body: Record<string, unknown> = {};
+      if (a.scopes?.length) {
+        body.scopes = a.scopes.map((s) => {
+          const scope: Record<string, unknown> = {};
+          const folderPath = normalizeScope({ folderPath: s.folderPath }).folderPath;
+          if (folderPath?.length) scope.folderPath = folderPath;
+          if (s.ids?.length) scope.ids = s.ids;
+          if (s.artifactType) scope.artifactType = s.artifactType;
+          return scope;
+        });
+      }
+      if (a.storyOrdinalIds?.length) body.storyOrdinalIds = a.storyOrdinalIds.map((id) => String(id));
+      if (a.branchName) body.branchName = a.branchName;
+      if (a.environment) body.environment = a.environment;
+      const windowStart = asInt64String(a.windowStartMillis);
+      if (windowStart) body.windowStartMillis = windowStart;
+      const windowEnd = asInt64String(a.windowEndMillis);
+      if (windowEnd) body.windowEndMillis = windowEnd;
+      if (a.release) body.release = a.release;
+      if (a.untestedOnly != null) body.untestedOnly = a.untestedOnly;
+      if (a.maxStories != null) body.maxStories = a.maxStories;
+      return postMcp("/api/mcp/get_feature_flag_coverage", body);
+    },
+  },
+  {
+    kebab: "set-story-feature-flag-relevance",
+    description:
+      "Set whether a feature flag is relevant to a user story (mutating, idempotent). Identify the story with storyOrdinalId " +
+      "(US-<n> numeric id) or storyId, plus flagKey and state. PINNED makes the flag relevant to the story even before any test " +
+      "runs it (its arms then show as untested until covered). EXCLUDED hides the flag from the story. AUTO removes the override " +
+      "so relevance is derived from tests again. Returns {state}.",
+    inputSchema: S.setStoryFeatureFlagRelevanceInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.setStoryFeatureFlagRelevanceInput>;
+      const body: Record<string, unknown> = { flagKey: a.flagKey, state: a.state };
+      const ordinal = asInt64String(a.storyOrdinalId);
+      if (ordinal) body.storyOrdinalId = ordinal;
+      if (a.storyId) body.storyId = a.storyId;
+      return postMcp("/api/mcp/set_story_feature_flag_relevance", body);
+    },
+  },
+  {
     kebab: "list-perf-baselines",
     description: "List promoted performance baselines, optionally filtered by TestChimp id.",
     inputSchema: S.listPerfBaselinesInput,

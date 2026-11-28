@@ -1919,6 +1919,108 @@ export function buildCliProgram(): Command {
     });
 
   program
+    .command("get-feature-flag-setup-status")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-feature-flag-setup-status")!.description)
+    .addOption(jsonInputOption())
+    .action(async (opts) => {
+      console.log(await runTool("get-feature-flag-setup-status", mergeBodies({}, opts.jsonInput), { postMcp }));
+    });
+
+  addReleaseLabelOption(
+    program
+      .command("get-feature-flag-coverage")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-feature-flag-coverage")!.description)
+      .addOption(jsonInputOption()),
+  )
+    .option("--story-ordinal-ids <csv>", "comma-separated US-<n> numeric ids")
+    .option("--folder-path <path>", "plans folder scope, slash-separated (e.g. plans/stories/checkout)")
+    .option("--artifact-type <type>", "with --folder-path: USER_STORY_ARTIFACT | SCENARIO_ARTIFACT")
+    .option("--scopes <json>", "JSON array of FileScope entries ({folderPath?, ids?, artifactType?}); prefer --json-input for nested bodies")
+    .option("--branch-name <s>", "git branch (unknown branch returns HTTP 400)")
+    .option("--environment <s>")
+    .option("--window-start-millis <ms>", "window start, UTC epoch millis (default: last 30 days)")
+    .option("--window-end-millis <ms>", "window end, UTC epoch millis")
+    .option("--all-arms", "include tested arms and stories with no untested arms (sets untestedOnly=false)")
+    .option("--max-stories <n>", "max stories returned (default 20, max 100)", (v) => parseInt(v, 10))
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      if (opts.storyOrdinalIds) {
+        const ids = String(opts.storyOrdinalIds)
+          .split(",")
+          .map((s: string) => Number(s.trim()))
+          .filter((n: number) => Number.isFinite(n) && n > 0);
+        if (ids.length > 0) body.storyOrdinalIds = ids;
+      }
+      const scopes: Record<string, unknown>[] = [];
+      if (opts.scopes) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(String(opts.scopes));
+        } catch {
+          throw new Error("--scopes must be a JSON array");
+        }
+        if (!Array.isArray(parsed)) throw new Error("--scopes must be a JSON array");
+        scopes.push(...(parsed as Record<string, unknown>[]));
+      }
+      if (opts.folderPath) {
+        const scope: Record<string, unknown> = {
+          folderPath: String(opts.folderPath).split("/").map((p: string) => p.trim()).filter(Boolean),
+        };
+        if (opts.artifactType) scope.artifactType = String(opts.artifactType).trim().toUpperCase();
+        scopes.push(scope);
+      } else if (opts.artifactType) {
+        throw new Error("--artifact-type requires --folder-path");
+      }
+      if (scopes.length > 0) body.scopes = scopes;
+      if (opts.branchName) body.branchName = String(opts.branchName);
+      if (opts.environment) body.environment = String(opts.environment);
+      const release = cliReleaseLabel(opts);
+      if (release) body.release = release;
+      if (opts.windowStartMillis != null) body.windowStartMillis = String(opts.windowStartMillis).trim();
+      if (opts.windowEndMillis != null) body.windowEndMillis = String(opts.windowEndMillis).trim();
+      if (opts.allArms) body.untestedOnly = false;
+      if (opts.maxStories != null && !Number.isNaN(opts.maxStories)) body.maxStories = opts.maxStories;
+      console.log(await runTool("get-feature-flag-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
+    });
+
+  program
+    .command("set-story-feature-flag-relevance")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "set-story-feature-flag-relevance")!.description)
+    .addOption(jsonInputOption())
+    .option("--story-ordinal-id <n>", "US-<n> numeric id of the story")
+    .option("--story-id <id>", "story id (alternative to --story-ordinal-id)")
+    .option("--flag-key <key>", "feature flag key (required)")
+    .option("--state <state>", "AUTO | PINNED | EXCLUDED (AUTO removes the override)")
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      if (opts.storyOrdinalId != null) {
+        const n = Number(String(opts.storyOrdinalId).trim());
+        if (!Number.isFinite(n) || n <= 0) throw new Error("--story-ordinal-id must be a positive number");
+        body.storyOrdinalId = n;
+      }
+      if (opts.storyId) body.storyId = String(opts.storyId).trim();
+      if (opts.flagKey) body.flagKey = String(opts.flagKey).trim();
+      if (opts.state) {
+        const state = String(opts.state).trim().toUpperCase();
+        if (!["AUTO", "PINNED", "EXCLUDED"].includes(state)) {
+          throw new Error("--state must be one of AUTO, PINNED, EXCLUDED");
+        }
+        body.state = state;
+      }
+      const merged = mergeBodies(body, opts.jsonInput) as Record<string, unknown>;
+      if (!merged.flagKey || String(merged.flagKey).trim() === "") {
+        throw new Error("flagKey is required (--flag-key or --json-input)");
+      }
+      if (!merged.state) {
+        throw new Error("state is required (--state AUTO|PINNED|EXCLUDED or --json-input)");
+      }
+      if (merged.storyOrdinalId == null && !merged.storyId) {
+        throw new Error("storyOrdinalId or storyId is required (--story-ordinal-id / --story-id)");
+      }
+      console.log(await runTool("set-story-feature-flag-relevance", merged, { postMcp }));
+    });
+
+  program
     .command("list-perf-baselines")
     .description(TOOL_DEFINITIONS.find((t) => t.kebab === "list-perf-baselines")!.description)
     .addOption(jsonInputOption())

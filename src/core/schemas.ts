@@ -1662,3 +1662,39 @@ export const selectSmartSmokeTestsInput = z.object({
   branchName: z.string().min(1).optional(),
   environment: z.string().min(1).optional(),
 });
+
+/** FileScope entry (plan scope) for feature flag coverage. */
+export const featureFlagScopeSchema = z.object({
+  folderPath: z.union([z.array(z.string()), z.string()]).optional(),
+  ids: z.array(z.string().min(1)).optional(),
+  artifactType: z.enum(["UNKNOWN_ARTIFACT_TYPE", "USER_STORY_ARTIFACT", "SCENARIO_ARTIFACT"]).optional(),
+});
+
+export const getFeatureFlagSetupStatusInput = z.object({});
+
+export const getFeatureFlagCoverageInput = z.object({
+  scopes: z.array(featureFlagScopeSchema).optional(),
+  /** US-<n> numeric ids. */
+  storyOrdinalIds: z.array(z.union([z.string().min(1), z.coerce.number().int().positive()])).optional(),
+  branchName: z.string().min(1).optional(),
+  environment: z.string().min(1).optional(),
+  windowStartMillis: z.union([z.string().min(1), z.coerce.number().int()]).optional(),
+  windowEndMillis: z.union([z.string().min(1), z.coerce.number().int()]).optional(),
+  release: z.string().min(1).optional(),
+  /** Server default true: only stories with untested arms and only their untested arms. */
+  untestedOnly: z.boolean().optional(),
+  maxStories: z.coerce.number().int().positive().max(100).optional(),
+});
+
+export const storyFlagRelevanceStateSchema = z.enum(["AUTO", "PINNED", "EXCLUDED"]);
+
+export const setStoryFeatureFlagRelevanceInput = z
+  .object({
+    storyOrdinalId: z.union([z.string().min(1), z.coerce.number().int().positive()]).optional(),
+    storyId: z.string().min(1).optional(),
+    flagKey: z.string().min(1),
+    state: storyFlagRelevanceStateSchema,
+  })
+  .refine((v) => v.storyOrdinalId != null || v.storyId != null, {
+    message: "storyOrdinalId or storyId is required",
+  });
