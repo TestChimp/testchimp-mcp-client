@@ -48,6 +48,18 @@ function platformToProtoEnum(platform: "web" | "ios" | "android"): string {
   }
 }
 
+/** FileScope bodies for plan-scoped coverage tools (folderPath as segments, optional ids and artifactType). */
+function toFileScopeBodies(scopes: { folderPath?: string[] | string; ids?: string[]; artifactType?: string }[]) {
+  return scopes.map((s) => {
+    const scope: Record<string, unknown> = {};
+    const folderPath = normalizeScope({ folderPath: s.folderPath }).folderPath;
+    if (folderPath?.length) scope.folderPath = folderPath;
+    if (s.ids?.length) scope.ids = s.ids;
+    if (s.artifactType) scope.artifactType = s.artifactType;
+    return scope;
+  });
+}
+
 function asInt64String(v: unknown): string | undefined {
   if (v == null || v === "") return undefined;
   const s = String(v).trim();
@@ -1629,16 +1641,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.getFeatureFlagCoverageInput>;
       const body: Record<string, unknown> = {};
-      if (a.scopes?.length) {
-        body.scopes = a.scopes.map((s) => {
-          const scope: Record<string, unknown> = {};
-          const folderPath = normalizeScope({ folderPath: s.folderPath }).folderPath;
-          if (folderPath?.length) scope.folderPath = folderPath;
-          if (s.ids?.length) scope.ids = s.ids;
-          if (s.artifactType) scope.artifactType = s.artifactType;
-          return scope;
-        });
-      }
+      if (a.scopes?.length) body.scopes = toFileScopeBodies(a.scopes);
       if (a.storyOrdinalIds?.length) body.storyOrdinalIds = a.storyOrdinalIds.map((id) => String(id));
       if (a.branchName) body.branchName = a.branchName;
       if (a.environment) body.environment = a.environment;
@@ -1651,6 +1654,49 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       if (a.maxStories != null) body.maxStories = a.maxStories;
       return postMcp("/api/mcp/get_feature_flag_coverage", body);
     },
+  },
+  {
+    kebab: "get-pathway-coverage",
+    description:
+      "Pathway coverage (read-only): which request paths production traffic takes through your services that no test " +
+      "exercises, ranked by traffic share, error rate and latency. Each entrypoint reports requestsPerHour, errorRate, " +
+      "pathways, untestedPathways, untestedSlices and percentTrafficFullyTested (the share of production traffic on " +
+      "pathways every node of which a test reached). Each gap carries nodePath, estimatedCount, score and an exemplar " +
+      "with the path (service and canonical names), the entrypoint (httpMethod, pathTemplate) and the most common reduced " +
+      "metadata labels: enough to write a test that exercises it. Labels are reduced values; no raw request data exists. " +
+      "Scope with storyOrdinalIds, scopes (plans folders), release or operationKeys. Defaults to 20 entrypoints and 10 gaps " +
+      "each; totals are never capped and entrypointsTruncated says when entrypoints were cut. Pass includeStoryView=true " +
+      "for the per-story view. If the response is empty, call get-pathway-coverage-setup-status to see what is missing.",
+    inputSchema: S.getPathwayCoverageInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.getPathwayCoverageInput>;
+      const body: Record<string, unknown> = {};
+      if (a.storyOrdinalIds?.length) body.storyOrdinalIds = a.storyOrdinalIds.map((id) => Number(id));
+      if (a.scopes?.length) body.scopes = toFileScopeBodies(a.scopes);
+      if (a.release) body.release = a.release;
+      if (a.operationKeys?.length) body.operationKeys = a.operationKeys;
+      if (a.prodEnvironment) body.prodEnvironment = a.prodEnvironment;
+      if (a.testEnvironments?.length) body.testEnvironments = a.testEnvironments;
+      if (a.prodWindowDays != null) body.prodWindowDays = a.prodWindowDays;
+      if (a.testWindowDays != null) body.testWindowDays = a.testWindowDays;
+      if (a.maxEntrypoints != null) body.maxEntrypoints = a.maxEntrypoints;
+      if (a.maxGapsPerEntrypoint != null) body.maxGapsPerEntrypoint = a.maxGapsPerEntrypoint;
+      if (a.includeStoryView != null) body.includeStoryView = a.includeStoryView;
+      return postMcp("/api/mcp/get_pathway_coverage", body);
+    },
+  },
+  {
+    kebab: "get-pathway-coverage-setup-status",
+    description:
+      "Pathway coverage setup status (read-only, never returns keys): capabilityEnabled, gateways (enrolled trace gateways " +
+      "with lastSeenAtMillis, gatewayVersion and disabled), anyProdData, testEnvironmentsWithData, anyTaggedTestData (test " +
+      "traffic carries execution ids, so release and story scopes work), entrypointsSeen, unmatchedEntrypoints, and " +
+      "nextStep (TRACE_SETUP_ENROLL_GATEWAY | TRACE_SETUP_FIRST_PROD_BUNDLE | TRACE_SETUP_FIRST_TEST_BUNDLE | " +
+      "TRACE_SETUP_TAG_TESTS | TRACE_SETUP_DONE) with nextStepHint, one sentence to act on or relay. Use it when " +
+      "get-pathway-coverage is empty, and again after a fix to confirm it worked. Enrolling the gateway and sending " +
+      "traffic happen outside TestChimp: give the user nextStepHint and never handle gateway or OTLP credentials yourself.",
+    inputSchema: S.getPathwayCoverageSetupStatusInput,
+    execute: async (_args, { postMcp }) => postMcp("/api/mcp/get_pathway_coverage_setup_status", {}),
   },
   {
     kebab: "set-story-feature-flag-relevance",

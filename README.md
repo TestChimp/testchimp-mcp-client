@@ -132,6 +132,9 @@ testchimp get-feature-flag-setup-status   # provider connected? evaluations inge
 testchimp get-feature-flag-coverage --story-ordinal-ids 12,13   # untested flag arms per story (add --all-arms for every arm)
 testchimp get-feature-flag-coverage --folder-path plans/stories/checkout --branch-name main --max-stories 50
 testchimp set-story-feature-flag-relevance --story-ordinal-id 12 --flag-key new-checkout --state PINNED   # PINNED | EXCLUDED | AUTO
+testchimp get-pathway-coverage-setup-status   # gateway enrolled? prod and test traces arriving? nextStepHint for the user
+testchimp get-pathway-coverage --story-ordinal-ids 12,13   # production paths no test exercises, ranked, with exemplars
+testchimp get-pathway-coverage --release 1.2.0 --max-gaps 5 --include-story-view
 testchimp bot get-profile
 testchimp bot register-profile --role QA_ENGINEER --responsibilities "Checkout + payments" \
   --capability E2E_AUTHORING --capability TEST_BATCH_FIX \

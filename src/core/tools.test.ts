@@ -244,9 +244,9 @@ describe("MCP API 2.0 consolidations", () => {
     return { request, result };
   }
 
-  it("registers 96 MCP 2.0 tools", () => {
-    assert.equal(TOOL_DEFINITIONS.length, 96);
-    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 96);
+  it("registers 98 MCP 2.0 tools", () => {
+    assert.equal(TOOL_DEFINITIONS.length, 98);
+    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 98);
   });
 
   it("advertises extended get-org-capabilities fields", () => {
@@ -445,6 +445,53 @@ describe("MCP API 2.0 consolidations", () => {
       path: "/api/mcp/list_perf_runs",
       body: { runId: "01ABC", includeRaw: true },
     });
+  });
+
+  it("maps pathway coverage tools", async () => {
+    assert.deepEqual((await capture("get-pathway-coverage-setup-status", {})).request, {
+      path: "/api/mcp/get_pathway_coverage_setup_status",
+      body: {},
+    });
+    assert.deepEqual((await capture("get-pathway-coverage", {})).request, {
+      path: "/api/mcp/get_pathway_coverage",
+      body: {},
+    });
+    assert.deepEqual(
+      (
+        await capture("get-pathway-coverage", {
+          storyOrdinalIds: [12, "13"],
+          scopes: [{ folderPath: "plans/stories/checkout", artifactType: "USER_STORY_ARTIFACT" }],
+          release: "1.2.0",
+          operationKeys: ["retail-api:getAccount"],
+          prodEnvironment: "prod",
+          testEnvironments: ["staging"],
+          prodWindowDays: 14,
+          maxEntrypoints: 5,
+          maxGapsPerEntrypoint: 3,
+          includeStoryView: true,
+        })
+      ).request,
+      {
+        path: "/api/mcp/get_pathway_coverage",
+        body: {
+          storyOrdinalIds: [12, 13],
+          scopes: [{ folderPath: ["plans", "stories", "checkout"], artifactType: "USER_STORY_ARTIFACT" }],
+          release: "1.2.0",
+          operationKeys: ["retail-api:getAccount"],
+          prodEnvironment: "prod",
+          testEnvironments: ["staging"],
+          prodWindowDays: 14,
+          maxEntrypoints: 5,
+          maxGapsPerEntrypoint: 3,
+          includeStoryView: true,
+        },
+      },
+    );
+    await assert.rejects(() => capture("get-pathway-coverage", { prodWindowDays: 365 }));
+    await assert.rejects(() => capture("get-pathway-coverage", { storyOrdinalIds: [0] }));
+    assert.equal(annotationsForTool("get-pathway-coverage").readOnlyHint, true);
+    assert.equal(annotationsForTool("get-pathway-coverage-setup-status").readOnlyHint, true);
+    assert.match(getToolDefinition("get-pathway-coverage")?.description ?? "", /exemplar/);
   });
 
   it("maps feature flag coverage tools", async () => {

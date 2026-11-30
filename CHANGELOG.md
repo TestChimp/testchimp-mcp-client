@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- `get-pathway-coverage` — `POST /api/mcp/get_pathway_coverage`. Read-only. Production request paths that no test exercises, ranked by traffic share, error rate and latency. Each entrypoint reports `percentTrafficFullyTested`, untested pathways and slices; each gap carries an exemplar (the path, the entrypoint's method and path template, and the most common reduced labels) so an agent can write a test for it. Scope with `storyOrdinalIds`, `scopes`, `release` or `operationKeys`; `includeStoryView` adds the per-story view. Needs the `TRACE_COVERAGE` capability on the organization. CLI: `testchimp get-pathway-coverage --story-ordinal-ids 12,13 [--folder-path] [--release] [--operation-keys] [--prod-window-days] [--max-entrypoints] [--max-gaps] [--include-story-view]`.
+- `get-pathway-coverage-setup-status` — `POST /api/mcp/get_pathway_coverage_setup_status`. Read-only. Enrolled gateways, whether production and test traces have arrived, whether test traffic is tagged, and the next setup step with a hint for the user. Never returns keys. CLI: `testchimp get-pathway-coverage-setup-status`.
+
+Tool count is now 98. Needs a backend with the two endpoints (see the trace coverage feature in AwareRepo). Version is not bumped here: it moves in the release change.
+
 ## 2.0.8
 
 ### Added

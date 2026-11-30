@@ -1686,6 +1686,32 @@ export const getFeatureFlagCoverageInput = z.object({
   maxStories: z.coerce.number().int().positive().max(100).optional(),
 });
 
+export const getPathwayCoverageInput = z.object({
+  /** US-<n> numeric ids. Narrows to these stories (and their tests). */
+  storyOrdinalIds: z.array(z.union([z.string().min(1), z.coerce.number().int().positive()])).optional(),
+  /** Plan scope: story files and folders. */
+  scopes: z.array(featureFlagScopeSchema).optional(),
+  /** Only executions of this release count on the test side. */
+  release: z.string().min(1).optional(),
+  /** Narrow to these entrypoints, as operation keys from get-pathway-coverage results. */
+  operationKeys: z.array(z.string().min(1)).optional(),
+  /** Default "prod". */
+  prodEnvironment: z.string().min(1).optional(),
+  /** Default: every non-production environment with data in the test window. */
+  testEnvironments: z.array(z.string().min(1)).optional(),
+  /** Default 30, max 90. */
+  prodWindowDays: z.coerce.number().int().positive().max(90).optional(),
+  testWindowDays: z.coerce.number().int().positive().max(90).optional(),
+  /** Default 20 for agents, max 500. */
+  maxEntrypoints: z.coerce.number().int().positive().max(500).optional(),
+  /** Default 10 per entrypoint, max 200. */
+  maxGapsPerEntrypoint: z.coerce.number().int().positive().max(200).optional(),
+  /** Adds a per-story view: the gaps under the entrypoints each story's own tests reached. */
+  includeStoryView: z.boolean().optional(),
+});
+
+export const getPathwayCoverageSetupStatusInput = z.object({});
+
 export const storyFlagRelevanceStateSchema = z.enum(["AUTO", "PINNED", "EXCLUDED"]);
 
 export const setStoryFeatureFlagRelevanceInput = z

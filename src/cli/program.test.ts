@@ -135,6 +135,41 @@ describe("CLI release version flags", () => {
   });
 });
 
+describe("CLI pathway coverage commands", () => {
+  it("registers get-pathway-coverage with the scope, window and cap options", () => {
+    const program = buildCliProgram();
+    const flags = optionFlags(program, "get-pathway-coverage");
+    for (const expected of [
+      "--story-ordinal-ids",
+      "--folder-path",
+      "--scopes",
+      "--operation-keys",
+      "--prod-environment",
+      "--test-environments",
+      "--prod-window-days",
+      "--max-entrypoints",
+      "--max-gaps",
+      "--include-story-view",
+      "--release",
+    ]) {
+      assert.ok(flags.some((f) => f.startsWith(expected)), `missing ${expected}`);
+    }
+    assert.ok(RELEASE_LABEL_COMMANDS.has("get-pathway-coverage"));
+    releaseCommand(program, "get-pathway-coverage-setup-status");
+  });
+
+  it("rejects --artifact-type without --folder-path and a non-array --scopes", async () => {
+    for (const args of [
+      ["get-pathway-coverage", "--artifact-type", "USER_STORY_ARTIFACT"],
+      ["get-pathway-coverage", "--scopes", "{}"],
+    ]) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      await assert.rejects(() => program.parseAsync(argv(...args)), Error);
+    }
+  });
+});
+
 describe("CLI feature flag coverage commands", () => {
   it("registers get-feature-flag-coverage options including --story-ordinal-ids and --release", () => {
     const program = buildCliProgram();

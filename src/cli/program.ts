@@ -1984,6 +1984,80 @@ export function buildCliProgram(): Command {
     });
 
   program
+    .command("get-pathway-coverage-setup-status")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-pathway-coverage-setup-status")!.description)
+    .addOption(jsonInputOption())
+    .action(async (opts) => {
+      console.log(
+        await runTool("get-pathway-coverage-setup-status", mergeBodies({}, opts.jsonInput), { postMcp }),
+      );
+    });
+
+  addReleaseLabelOption(
+    program
+      .command("get-pathway-coverage")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-pathway-coverage")!.description)
+      .addOption(jsonInputOption()),
+  )
+    .option("--story-ordinal-ids <csv>", "comma-separated US-<n> numeric ids")
+    .option("--folder-path <path>", "plans folder scope, slash-separated (e.g. plans/stories/checkout)")
+    .option("--artifact-type <type>", "with --folder-path: USER_STORY_ARTIFACT | SCENARIO_ARTIFACT")
+    .option("--scopes <json>", "JSON array of FileScope entries ({folderPath?, ids?, artifactType?}); prefer --json-input for nested bodies")
+    .option("--operation-keys <csv>", "comma-separated entrypoint operation keys")
+    .option("--prod-environment <s>", "production environment (default prod)")
+    .option("--test-environments <csv>", "comma-separated test environments (default: all with data)")
+    .option("--prod-window-days <n>", "production window in days (default 30, max 90)", (v) => parseInt(v, 10))
+    .option("--test-window-days <n>", "test window in days (default 30, max 90)", (v) => parseInt(v, 10))
+    .option("--max-entrypoints <n>", "entrypoints returned (default 20, max 500)", (v) => parseInt(v, 10))
+    .option("--max-gaps <n>", "gaps per entrypoint (default 10, max 200)", (v) => parseInt(v, 10))
+    .option("--include-story-view", "add the per-story view")
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      const csv = (value: unknown) =>
+        String(value).split(",").map((s) => s.trim()).filter(Boolean);
+      if (opts.storyOrdinalIds) {
+        const ids = csv(opts.storyOrdinalIds).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+        if (ids.length > 0) body.storyOrdinalIds = ids;
+      }
+      const scopes: Record<string, unknown>[] = [];
+      if (opts.scopes) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(String(opts.scopes));
+        } catch {
+          throw new Error("--scopes must be a JSON array");
+        }
+        if (!Array.isArray(parsed)) throw new Error("--scopes must be a JSON array");
+        scopes.push(...(parsed as Record<string, unknown>[]));
+      }
+      if (opts.folderPath) {
+        const scope: Record<string, unknown> = {
+          folderPath: String(opts.folderPath).split("/").map((p: string) => p.trim()).filter(Boolean),
+        };
+        if (opts.artifactType) scope.artifactType = String(opts.artifactType).trim().toUpperCase();
+        scopes.push(scope);
+      } else if (opts.artifactType) {
+        throw new Error("--artifact-type requires --folder-path");
+      }
+      if (scopes.length > 0) body.scopes = scopes;
+      if (opts.operationKeys) body.operationKeys = csv(opts.operationKeys);
+      const release = cliReleaseLabel(opts);
+      if (release) body.release = release;
+      if (opts.prodEnvironment) body.prodEnvironment = String(opts.prodEnvironment).trim();
+      if (opts.testEnvironments) body.testEnvironments = csv(opts.testEnvironments);
+      for (const [key, value] of [
+        ["prodWindowDays", opts.prodWindowDays],
+        ["testWindowDays", opts.testWindowDays],
+        ["maxEntrypoints", opts.maxEntrypoints],
+        ["maxGapsPerEntrypoint", opts.maxGaps],
+      ] as const) {
+        if (value != null && !Number.isNaN(value)) body[key] = value;
+      }
+      if (opts.includeStoryView) body.includeStoryView = true;
+      console.log(await runTool("get-pathway-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
+    });
+
+  program
     .command("set-story-feature-flag-relevance")
     .description(TOOL_DEFINITIONS.find((t) => t.kebab === "set-story-feature-flag-relevance")!.description)
     .addOption(jsonInputOption())
