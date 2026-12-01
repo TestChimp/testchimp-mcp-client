@@ -27,3 +27,18 @@ export function parseDateBoundToMillis(raw: string | number, endOfDay = false): 
   }
   return millis;
 }
+
+/**
+ * Like {@link parseDateBoundToMillis}, but a date-only value is midnight UTC. For APIs that bucket by UTC day,
+ * where local midnight would shift the range by a day east or west of UTC.
+ */
+export function parseUtcDateBoundToMillis(raw: string | number): number {
+  const value = typeof raw === "number" ? "" : String(raw).trim();
+  if (!DATE_ONLY.test(value)) return parseDateBoundToMillis(raw);
+  const [y, m, d] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) {
+    throw new Error(`Invalid date: ${value}`);
+  }
+  return date.getTime();
+}

@@ -13,7 +13,7 @@ import {
 import { runProvisionEphemeralEnvironmentAndWait, type ProgressLog } from "./ephemeralWait.js";
 import * as S from "./schemas.js";
 import { resolveGitHeadSha } from "./gitSha.js";
-import { parseDateBoundToMillis } from "./dates.js";
+import { parseDateBoundToMillis, parseUtcDateBoundToMillis } from "./dates.js";
 import { buildAgentTraceabilityPayload, resolveToolchainVersions } from "./agentTraceability.js";
 import { persistWorkspaceCreds } from "../workspace/workspaceCredsFile.js";
 
@@ -1664,14 +1664,19 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "pathways every node of which a test reached). Each gap carries nodePath, estimatedCount, score and an exemplar " +
       "with the path (service and canonical names), the entrypoint (httpMethod, pathTemplate) and the most common reduced " +
       "metadata labels: enough to write a test that exercises it. Labels are reduced values; no raw request data exists. " +
-      "Scope with storyOrdinalIds, scopes (plans folders), release or operationKeys. Defaults to 20 entrypoints and 10 gaps " +
-      "each; totals are never capped and entrypointsTruncated says when entrypoints were cut. Pass includeStoryView=true " +
-      "for the per-story view. If the response is empty, call get-pathway-coverage-setup-status to see what is missing.",
+      "Scope with storyOrdinalIds (US-<n> or n), scopes (plans folders), release or operationKeys. Windows: " +
+      "prodWindowDays and testWindowDays (default 30, max 90), or an exact test window with testWindowStartMillis " +
+      "(inclusive) and testWindowEndMillis (exclusive) together (YYYY-MM-DD as a UTC day, ISO datetime or epoch millis; " +
+      "overrides testWindowDays; the server widens it to whole UTC days). Defaults to 20 entrypoints and 10 gaps each; totals are never capped and entrypointsTruncated " +
+      "says when entrypoints were cut. The response also has scopeExecutionCount (test executions the scope matched), " +
+      "the test window used (testWindowStartMillis, testWindowEndMillis), and on ignored gaps ignoredBy (the coverage " +
+      "gap ref that ignores it). Pass includeStoryView=true for the per-story view. If the " +
+      "response is empty, call get-pathway-coverage-setup-status to see what is missing.",
     inputSchema: S.getPathwayCoverageInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.getPathwayCoverageInput>;
       const body: Record<string, unknown> = {};
-      if (a.storyOrdinalIds?.length) body.storyOrdinalIds = a.storyOrdinalIds.map((id) => Number(id));
+      if (a.storyOrdinalIds?.length) body.storyOrdinalIds = a.storyOrdinalIds;
       if (a.scopes?.length) body.scopes = toFileScopeBodies(a.scopes);
       if (a.release) body.release = a.release;
       if (a.operationKeys?.length) body.operationKeys = a.operationKeys;
@@ -1679,6 +1684,13 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       if (a.testEnvironments?.length) body.testEnvironments = a.testEnvironments;
       if (a.prodWindowDays != null) body.prodWindowDays = a.prodWindowDays;
       if (a.testWindowDays != null) body.testWindowDays = a.testWindowDays;
+      if (a.testWindowStartMillis != null && a.testWindowEndMillis != null) {
+        const start = parseUtcDateBoundToMillis(a.testWindowStartMillis);
+        const end = parseUtcDateBoundToMillis(a.testWindowEndMillis);
+        if (start >= end) throw new Error("testWindowStartMillis must be before testWindowEndMillis");
+        body.testWindowStartMillis = String(start);
+        body.testWindowEndMillis = String(end);
+      }
       if (a.maxEntrypoints != null) body.maxEntrypoints = a.maxEntrypoints;
       if (a.maxGapsPerEntrypoint != null) body.maxGapsPerEntrypoint = a.maxGapsPerEntrypoint;
       if (a.includeStoryView != null) body.includeStoryView = a.includeStoryView;

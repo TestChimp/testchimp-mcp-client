@@ -489,6 +489,88 @@ describe("MCP API 2.0 consolidations", () => {
     );
     await assert.rejects(() => capture("get-pathway-coverage", { prodWindowDays: 365 }));
     await assert.rejects(() => capture("get-pathway-coverage", { storyOrdinalIds: [0] }));
+  });
+
+  it("accepts US-<n> story ids and rejects anything that is not a positive integer", async () => {
+    assert.deepEqual(
+      (await capture("get-pathway-coverage", { storyOrdinalIds: ["US-12", "12", " us-7 ", 13] })).request?.body,
+      { storyOrdinalIds: [12, 12, 7, 13] },
+    );
+    for (const bad of ["abc", "0", "US-0", "1.5", 1.5, 0, -3, "US-", "12abc", ""]) {
+      await assert.rejects(
+        () => capture("get-pathway-coverage", { storyOrdinalIds: [bad] }),
+        Error,
+        `pathway should reject ${JSON.stringify(bad)}`,
+      );
+      await assert.rejects(
+        () => capture("get-feature-flag-coverage", { storyOrdinalIds: [bad] }),
+        Error,
+        `feature flag should reject ${JSON.stringify(bad)}`,
+      );
+    }
+    assert.deepEqual(
+      (await capture("get-feature-flag-coverage", { storyOrdinalIds: ["US-12", 13] })).request?.body,
+      { storyOrdinalIds: ["12", "13"] },
+    );
+    assert.deepEqual(
+      (await capture("set-story-feature-flag-relevance", { storyOrdinalId: "US-4", flagKey: "f", state: "AUTO" })).request
+        ?.body,
+      { flagKey: "f", state: "AUTO", storyOrdinalId: "4" },
+    );
+    const advertised = getToolDefinition("get-pathway-coverage")!.inputSchema.toJSONSchema({ io: "input" }) as {
+      properties?: { storyOrdinalIds?: { items?: { anyOf?: Array<{ type?: string }> } } };
+    };
+    assert.deepEqual(
+      (advertised.properties?.storyOrdinalIds?.items?.anyOf ?? []).map((s) => s.type).sort(),
+      ["integer", "string"],
+    );
+  });
+
+  it("sends an exact pathway test window as epoch millis and validates it", async () => {
+    assert.deepEqual(
+      (
+        await capture("get-pathway-coverage", {
+          testWindowStartMillis: "2026-09-01T00:00:00Z",
+          testWindowEndMillis: 1788825600000,
+        })
+      ).request?.body,
+      {
+        testWindowStartMillis: String(Date.parse("2026-09-01T00:00:00Z")),
+        testWindowEndMillis: "1788825600000",
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("get-pathway-coverage", {
+          testWindowDays: 7,
+          testWindowStartMillis: "2026-09-01",
+          testWindowEndMillis: "1788825600000",
+        })
+      ).request?.body,
+      {
+        testWindowDays: 7,
+        testWindowStartMillis: String(Date.UTC(2026, 8, 1)),
+        testWindowEndMillis: "1788825600000",
+      },
+    );
+    await assert.rejects(
+      () => capture("get-pathway-coverage", { testWindowStartMillis: "2026-09-01" }),
+      /must be set together/,
+    );
+    await assert.rejects(
+      () => capture("get-pathway-coverage", { testWindowEndMillis: "2026-09-01" }),
+      /must be set together/,
+    );
+    await assert.rejects(
+      () => capture("get-pathway-coverage", { testWindowStartMillis: "2026-09-08", testWindowEndMillis: "2026-09-01" }),
+      /before testWindowEndMillis/,
+    );
+    await assert.rejects(
+      () => capture("get-pathway-coverage", { testWindowStartMillis: "yesterday", testWindowEndMillis: "2026-09-01" }),
+      /Invalid date/,
+    );
+    assert.match(getToolDefinition("get-pathway-coverage")?.description ?? "", /scopeExecutionCount/);
+    assert.match(getToolDefinition("get-pathway-coverage")?.description ?? "", /ignoredBy/);
     assert.equal(annotationsForTool("get-pathway-coverage").readOnlyHint, true);
     assert.equal(annotationsForTool("get-pathway-coverage-setup-status").readOnlyHint, true);
     assert.match(getToolDefinition("get-pathway-coverage")?.description ?? "", /exemplar/);

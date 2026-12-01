@@ -1,4 +1,4 @@
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { DEFAULT_BACKEND, DEFAULT_INGRESS, postIngress, postMcp } from "../core/client.js";
@@ -40,6 +40,28 @@ export function compareSemver(a: string, b: string): number {
     if (d !== 0) return d < 0 ? -1 : 1;
   }
   return 0;
+}
+
+/** Comma-separated user story ordinals ("12", "US-12"). Throws on anything else rather than dropping it. */
+export function parseStoryOrdinalIdsFlag(flag: string, value: unknown): number[] {
+  return String(value)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((raw) => {
+      const digits = raw.replace(/^US-/i, "");
+      if (!/^\d+$/.test(digits) || Number(digits) <= 0) {
+        throw new Error(`${flag}: "${raw}" is not a story ordinal id (use n or US-n, comma-separated)`);
+      }
+      return Number(digits);
+    });
+}
+
+/** Commander value parser for whole-number flags: rejects non-numeric input instead of silently dropping it. */
+function wholeNumberFlag(value: string): number {
+  const s = value.trim();
+  if (!/^-?\d+$/.test(s)) throw new InvalidArgumentError("Expected a whole number.");
+  return Number(s);
 }
 
 type CoverageRecordTypeAlias = "smart_test" | "manual" | "perf_test";
@@ -1932,23 +1954,20 @@ export function buildCliProgram(): Command {
       .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-feature-flag-coverage")!.description)
       .addOption(jsonInputOption()),
   )
-    .option("--story-ordinal-ids <csv>", "comma-separated US-<n> numeric ids")
+    .option("--story-ordinal-ids <csv>", "comma-separated story ids (12 or US-12)")
     .option("--folder-path <path>", "plans folder scope, slash-separated (e.g. plans/stories/checkout)")
     .option("--artifact-type <type>", "with --folder-path: USER_STORY_ARTIFACT | SCENARIO_ARTIFACT")
     .option("--scopes <json>", "JSON array of FileScope entries ({folderPath?, ids?, artifactType?}); prefer --json-input for nested bodies")
     .option("--branch-name <s>", "git branch (unknown branch returns HTTP 400)")
     .option("--environment <s>")
-    .option("--window-start-millis <ms>", "window start, UTC epoch millis (default: last 30 days)")
-    .option("--window-end-millis <ms>", "window end, UTC epoch millis")
+    .option("--window-start-millis <ms>", "window start, UTC epoch millis (default: last 30 days)", wholeNumberFlag)
+    .option("--window-end-millis <ms>", "window end, UTC epoch millis", wholeNumberFlag)
     .option("--all-arms", "include tested arms and stories with no untested arms (sets untestedOnly=false)")
-    .option("--max-stories <n>", "max stories returned (default 20, max 100)", (v) => parseInt(v, 10))
+    .option("--max-stories <n>", "max stories returned (default 20, max 100)", wholeNumberFlag)
     .action(async (opts) => {
       const body: Record<string, unknown> = {};
       if (opts.storyOrdinalIds) {
-        const ids = String(opts.storyOrdinalIds)
-          .split(",")
-          .map((s: string) => Number(s.trim()))
-          .filter((n: number) => Number.isFinite(n) && n > 0);
+        const ids = parseStoryOrdinalIdsFlag("--story-ordinal-ids", opts.storyOrdinalIds);
         if (ids.length > 0) body.storyOrdinalIds = ids;
       }
       const scopes: Record<string, unknown>[] = [];
@@ -1976,10 +1995,10 @@ export function buildCliProgram(): Command {
       if (opts.environment) body.environment = String(opts.environment);
       const release = cliReleaseLabel(opts);
       if (release) body.release = release;
-      if (opts.windowStartMillis != null) body.windowStartMillis = String(opts.windowStartMillis).trim();
-      if (opts.windowEndMillis != null) body.windowEndMillis = String(opts.windowEndMillis).trim();
+      if (opts.windowStartMillis != null) body.windowStartMillis = String(opts.windowStartMillis);
+      if (opts.windowEndMillis != null) body.windowEndMillis = String(opts.windowEndMillis);
       if (opts.allArms) body.untestedOnly = false;
-      if (opts.maxStories != null && !Number.isNaN(opts.maxStories)) body.maxStories = opts.maxStories;
+      if (opts.maxStories != null) body.maxStories = opts.maxStories;
       console.log(await runTool("get-feature-flag-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
     });
 
@@ -1999,24 +2018,29 @@ export function buildCliProgram(): Command {
       .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-pathway-coverage")!.description)
       .addOption(jsonInputOption()),
   )
-    .option("--story-ordinal-ids <csv>", "comma-separated US-<n> numeric ids")
+    .option("--story-ordinal-ids <csv>", "comma-separated story ids (12 or US-12)")
     .option("--folder-path <path>", "plans folder scope, slash-separated (e.g. plans/stories/checkout)")
     .option("--artifact-type <type>", "with --folder-path: USER_STORY_ARTIFACT | SCENARIO_ARTIFACT")
     .option("--scopes <json>", "JSON array of FileScope entries ({folderPath?, ids?, artifactType?}); prefer --json-input for nested bodies")
     .option("--operation-keys <csv>", "comma-separated entrypoint operation keys")
     .option("--prod-environment <s>", "production environment (default prod)")
     .option("--test-environments <csv>", "comma-separated test environments (default: all with data)")
-    .option("--prod-window-days <n>", "production window in days (default 30, max 90)", (v) => parseInt(v, 10))
-    .option("--test-window-days <n>", "test window in days (default 30, max 90)", (v) => parseInt(v, 10))
-    .option("--max-entrypoints <n>", "entrypoints returned (default 20, max 500)", (v) => parseInt(v, 10))
-    .option("--max-gaps <n>", "gaps per entrypoint (default 10, max 200)", (v) => parseInt(v, 10))
+    .option("--prod-window-days <n>", "production window in days (default 30, max 90)", wholeNumberFlag)
+    .option("--test-window-days <n>", "test window in days (default 30, max 90)", wholeNumberFlag)
+    .option(
+      "--test-window-start <date>",
+      "exact test window start, inclusive: YYYY-MM-DD (UTC midnight), ISO datetime, or epoch millis; needs --test-window-end, overrides --test-window-days",
+    )
+    .option("--test-window-end <date>", "exact test window end, exclusive: same formats as --test-window-start")
+    .option("--max-entrypoints <n>", "entrypoints returned (default 20, max 500)", wholeNumberFlag)
+    .option("--max-gaps <n>", "gaps per entrypoint (default 10, max 200)", wholeNumberFlag)
     .option("--include-story-view", "add the per-story view")
     .action(async (opts) => {
       const body: Record<string, unknown> = {};
       const csv = (value: unknown) =>
         String(value).split(",").map((s) => s.trim()).filter(Boolean);
       if (opts.storyOrdinalIds) {
-        const ids = csv(opts.storyOrdinalIds).map(Number).filter((n) => Number.isFinite(n) && n > 0);
+        const ids = parseStoryOrdinalIdsFlag("--story-ordinal-ids", opts.storyOrdinalIds);
         if (ids.length > 0) body.storyOrdinalIds = ids;
       }
       const scopes: Record<string, unknown>[] = [];
@@ -2051,7 +2075,14 @@ export function buildCliProgram(): Command {
         ["maxEntrypoints", opts.maxEntrypoints],
         ["maxGapsPerEntrypoint", opts.maxGaps],
       ] as const) {
-        if (value != null && !Number.isNaN(value)) body[key] = value;
+        if (value != null) body[key] = value;
+      }
+      if ((opts.testWindowStart == null) !== (opts.testWindowEnd == null)) {
+        throw new Error("--test-window-start and --test-window-end must be set together");
+      }
+      if (opts.testWindowStart != null) {
+        body.testWindowStartMillis = String(opts.testWindowStart).trim();
+        body.testWindowEndMillis = String(opts.testWindowEnd).trim();
       }
       if (opts.includeStoryView) body.includeStoryView = true;
       console.log(await runTool("get-pathway-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
@@ -2061,16 +2092,16 @@ export function buildCliProgram(): Command {
     .command("set-story-feature-flag-relevance")
     .description(TOOL_DEFINITIONS.find((t) => t.kebab === "set-story-feature-flag-relevance")!.description)
     .addOption(jsonInputOption())
-    .option("--story-ordinal-id <n>", "US-<n> numeric id of the story")
+    .option("--story-ordinal-id <n>", "story id (12 or US-12)")
     .option("--story-id <id>", "story id (alternative to --story-ordinal-id)")
     .option("--flag-key <key>", "feature flag key (required)")
     .option("--state <state>", "AUTO | PINNED | EXCLUDED (AUTO removes the override)")
     .action(async (opts) => {
       const body: Record<string, unknown> = {};
       if (opts.storyOrdinalId != null) {
-        const n = Number(String(opts.storyOrdinalId).trim());
-        if (!Number.isFinite(n) || n <= 0) throw new Error("--story-ordinal-id must be a positive number");
-        body.storyOrdinalId = n;
+        const ids = parseStoryOrdinalIdsFlag("--story-ordinal-id", opts.storyOrdinalId);
+        if (ids.length !== 1) throw new Error("--story-ordinal-id takes one story id (n or US-n)");
+        body.storyOrdinalId = ids[0];
       }
       if (opts.storyId) body.storyId = String(opts.storyId).trim();
       if (opts.flagKey) body.flagKey = String(opts.flagKey).trim();

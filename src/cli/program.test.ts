@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PACKAGE_VERSION, buildCliProgram } from "./program.js";
+import { PACKAGE_VERSION, buildCliProgram, parseStoryOrdinalIdsFlag } from "./program.js";
 import {
   RELEASE_LABEL_COMMANDS,
   STRAY_RELEASE_VERSION_FLAG_MESSAGE,
@@ -146,7 +146,11 @@ describe("CLI pathway coverage commands", () => {
       "--operation-keys",
       "--prod-environment",
       "--test-environments",
+      "--artifact-type",
       "--prod-window-days",
+      "--test-window-days",
+      "--test-window-start",
+      "--test-window-end",
       "--max-entrypoints",
       "--max-gaps",
       "--include-story-view",
@@ -166,6 +170,66 @@ describe("CLI pathway coverage commands", () => {
       const program = buildCliProgram();
       program.exitOverride();
       await assert.rejects(() => program.parseAsync(argv(...args)), Error);
+    }
+  });
+
+  it("rejects a test window with only one bound", async () => {
+    for (const flag of ["--test-window-start", "--test-window-end"]) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      await assert.rejects(
+        () => program.parseAsync(argv("get-pathway-coverage", flag, "2026-09-01")),
+        /--test-window-start and --test-window-end must be set together/,
+      );
+    }
+  });
+});
+
+describe("CLI story id and number flags", () => {
+  it("parses story ids with or without the US- prefix and rejects anything else", () => {
+    assert.deepEqual(parseStoryOrdinalIdsFlag("--story-ordinal-ids", "12, US-13,us-14"), [12, 13, 14]);
+    for (const bad of ["abc", "0", "1.5", "US-", "12,x"]) {
+      assert.throws(
+        () => parseStoryOrdinalIdsFlag("--story-ordinal-ids", bad),
+        /--story-ordinal-ids: ".*" is not a story ordinal id/,
+        bad,
+      );
+    }
+  });
+
+  it("errors on a bad --story-ordinal-ids instead of dropping it", async () => {
+    for (const command of ["get-pathway-coverage", "get-feature-flag-coverage"]) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      await assert.rejects(
+        () => program.parseAsync(argv(command, "--story-ordinal-ids", "US-12,abc")),
+        /"abc" is not a story ordinal id/,
+        command,
+      );
+    }
+  });
+
+  it("errors on non-numeric number flags instead of dropping them", async () => {
+    for (const [command, flag] of [
+      ["get-pathway-coverage", "--prod-window-days"],
+      ["get-pathway-coverage", "--test-window-days"],
+      ["get-pathway-coverage", "--max-entrypoints"],
+      ["get-pathway-coverage", "--max-gaps"],
+      ["get-feature-flag-coverage", "--max-stories"],
+      ["get-feature-flag-coverage", "--window-start-millis"],
+      ["get-feature-flag-coverage", "--window-end-millis"],
+    ] as const) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      for (const sub of program.commands) sub.exitOverride().configureOutput({ writeErr: () => {} });
+      await assert.rejects(
+        () => program.parseAsync(argv(command, flag, "ten")),
+        (err: unknown) => {
+          const e = err as { code?: string; message?: string };
+          return e.code === "commander.invalidArgument" && /Expected a whole number/.test(e.message ?? "");
+        },
+        `${command} ${flag}`,
+      );
     }
   });
 });
