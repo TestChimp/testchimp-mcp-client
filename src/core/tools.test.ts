@@ -244,9 +244,9 @@ describe("MCP API 2.0 consolidations", () => {
     return { request, result };
   }
 
-  it("registers 92 MCP 2.0 tools", () => {
-    assert.equal(TOOL_DEFINITIONS.length, 92);
-    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 92);
+  it("registers 98 MCP 2.0 tools", () => {
+    assert.equal(TOOL_DEFINITIONS.length, 98);
+    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 98);
   });
 
   it("advertises extended get-org-capabilities fields", () => {
@@ -445,6 +445,215 @@ describe("MCP API 2.0 consolidations", () => {
       path: "/api/mcp/list_perf_runs",
       body: { runId: "01ABC", includeRaw: true },
     });
+  });
+
+  it("maps pathway coverage tools", async () => {
+    assert.deepEqual((await capture("get-pathway-coverage-setup-status", {})).request, {
+      path: "/api/mcp/get_pathway_coverage_setup_status",
+      body: {},
+    });
+    assert.deepEqual((await capture("get-pathway-coverage", {})).request, {
+      path: "/api/mcp/get_pathway_coverage",
+      body: {},
+    });
+    assert.deepEqual(
+      (
+        await capture("get-pathway-coverage", {
+          storyOrdinalIds: [12, "13"],
+          scopes: [{ folderPath: "plans/stories/checkout", artifactType: "USER_STORY_ARTIFACT" }],
+          release: "1.2.0",
+          operationKeys: ["retail-api:getAccount"],
+          prodEnvironment: "prod",
+          testEnvironments: ["staging"],
+          prodWindowDays: 14,
+          maxEntrypoints: 5,
+          maxGapsPerEntrypoint: 3,
+          includeStoryView: true,
+        })
+      ).request,
+      {
+        path: "/api/mcp/get_pathway_coverage",
+        body: {
+          storyOrdinalIds: [12, 13],
+          scopes: [{ folderPath: ["plans", "stories", "checkout"], artifactType: "USER_STORY_ARTIFACT" }],
+          release: "1.2.0",
+          operationKeys: ["retail-api:getAccount"],
+          prodEnvironment: "prod",
+          testEnvironments: ["staging"],
+          prodWindowDays: 14,
+          maxEntrypoints: 5,
+          maxGapsPerEntrypoint: 3,
+          includeStoryView: true,
+        },
+      },
+    );
+    await assert.rejects(() => capture("get-pathway-coverage", { prodWindowDays: 365 }));
+    await assert.rejects(() => capture("get-pathway-coverage", { storyOrdinalIds: [0] }));
+  });
+
+  it("accepts US-<n> story ids and rejects anything that is not a positive integer", async () => {
+    assert.deepEqual(
+      (await capture("get-pathway-coverage", { storyOrdinalIds: ["US-12", "12", " us-7 ", 13] })).request?.body,
+      { storyOrdinalIds: [12, 12, 7, 13] },
+    );
+    for (const bad of ["abc", "0", "US-0", "1.5", 1.5, 0, -3, "US-", "12abc", ""]) {
+      await assert.rejects(
+        () => capture("get-pathway-coverage", { storyOrdinalIds: [bad] }),
+        Error,
+        `pathway should reject ${JSON.stringify(bad)}`,
+      );
+      await assert.rejects(
+        () => capture("get-feature-flag-coverage", { storyOrdinalIds: [bad] }),
+        Error,
+        `feature flag should reject ${JSON.stringify(bad)}`,
+      );
+    }
+    assert.deepEqual(
+      (await capture("get-feature-flag-coverage", { storyOrdinalIds: ["US-12", 13] })).request?.body,
+      { storyOrdinalIds: ["12", "13"] },
+    );
+    assert.deepEqual(
+      (await capture("set-story-feature-flag-relevance", { storyOrdinalId: "US-4", flagKey: "f", state: "AUTO" })).request
+        ?.body,
+      { flagKey: "f", state: "AUTO", storyOrdinalId: "4" },
+    );
+    const advertised = getToolDefinition("get-pathway-coverage")!.inputSchema.toJSONSchema({ io: "input" }) as {
+      properties?: { storyOrdinalIds?: { items?: { anyOf?: Array<{ type?: string }> } } };
+    };
+    assert.deepEqual(
+      (advertised.properties?.storyOrdinalIds?.items?.anyOf ?? []).map((s) => s.type).sort(),
+      ["integer", "string"],
+    );
+  });
+
+  it("sends an exact pathway test window as epoch millis and validates it", async () => {
+    assert.deepEqual(
+      (
+        await capture("get-pathway-coverage", {
+          testWindowStartMillis: "2026-09-01T00:00:00Z",
+          testWindowEndMillis: 1788825600000,
+        })
+      ).request?.body,
+      {
+        testWindowStartMillis: String(Date.parse("2026-09-01T00:00:00Z")),
+        testWindowEndMillis: "1788825600000",
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("get-pathway-coverage", {
+          testWindowDays: 7,
+          testWindowStartMillis: "2026-09-01",
+          testWindowEndMillis: "1788825600000",
+        })
+      ).request?.body,
+      {
+        testWindowDays: 7,
+        testWindowStartMillis: String(Date.UTC(2026, 8, 1)),
+        testWindowEndMillis: "1788825600000",
+      },
+    );
+    await assert.rejects(
+      () => capture("get-pathway-coverage", { testWindowStartMillis: "2026-09-01" }),
+      /must be set together/,
+    );
+    await assert.rejects(
+      () => capture("get-pathway-coverage", { testWindowEndMillis: "2026-09-01" }),
+      /must be set together/,
+    );
+    await assert.rejects(
+      () => capture("get-pathway-coverage", { testWindowStartMillis: "2026-09-08", testWindowEndMillis: "2026-09-01" }),
+      /before testWindowEndMillis/,
+    );
+    await assert.rejects(
+      () => capture("get-pathway-coverage", { testWindowStartMillis: "yesterday", testWindowEndMillis: "2026-09-01" }),
+      /Invalid date/,
+    );
+    assert.match(getToolDefinition("get-pathway-coverage")?.description ?? "", /scopeExecutionCount/);
+    assert.match(getToolDefinition("get-pathway-coverage")?.description ?? "", /ignoredBy/);
+    assert.equal(annotationsForTool("get-pathway-coverage").readOnlyHint, true);
+    assert.equal(annotationsForTool("get-pathway-coverage-setup-status").readOnlyHint, true);
+    assert.match(getToolDefinition("get-pathway-coverage")?.description ?? "", /exemplar/);
+  });
+
+  it("maps feature flag coverage tools", async () => {
+    assert.deepEqual((await capture("get-feature-flag-setup-status", {})).request, {
+      path: "/api/mcp/get_feature_flag_setup_status",
+      body: {},
+    });
+    assert.deepEqual((await capture("get-feature-flag-coverage", {})).request, {
+      path: "/api/mcp/get_feature_flag_coverage",
+      body: {},
+    });
+    assert.deepEqual(
+      (
+        await capture("get-feature-flag-coverage", {
+          scopes: [{ folderPath: "plans/stories/checkout", artifactType: "USER_STORY_ARTIFACT" }, { ids: ["s1"] }],
+          storyOrdinalIds: [12, "13"],
+          branchName: "main",
+          environment: "staging",
+          windowStartMillis: 1789000000000,
+          windowEndMillis: "1789584000000",
+          release: "1.2.0",
+          untestedOnly: false,
+          maxStories: 50,
+        })
+      ).request,
+      {
+        path: "/api/mcp/get_feature_flag_coverage",
+        body: {
+          scopes: [
+            { folderPath: ["plans", "stories", "checkout"], artifactType: "USER_STORY_ARTIFACT" },
+            { ids: ["s1"] },
+          ],
+          storyOrdinalIds: ["12", "13"],
+          branchName: "main",
+          environment: "staging",
+          windowStartMillis: "1789000000000",
+          windowEndMillis: "1789584000000",
+          release: "1.2.0",
+          untestedOnly: false,
+          maxStories: 50,
+        },
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("set-story-feature-flag-relevance", {
+          storyOrdinalId: 7,
+          flagKey: "new-checkout",
+          state: "PINNED",
+        })
+      ).request,
+      {
+        path: "/api/mcp/set_story_feature_flag_relevance",
+        body: { flagKey: "new-checkout", state: "PINNED", storyOrdinalId: "7" },
+      },
+    );
+    assert.deepEqual(
+      (await capture("set-story-feature-flag-relevance", { storyId: "st-1", flagKey: "f", state: "AUTO" })).request,
+      {
+        path: "/api/mcp/set_story_feature_flag_relevance",
+        body: { flagKey: "f", state: "AUTO", storyId: "st-1" },
+      },
+    );
+    await assert.rejects(() =>
+      capture("set-story-feature-flag-relevance", { flagKey: "f", state: "AUTO" }),
+    );
+    await assert.rejects(() =>
+      capture("set-story-feature-flag-relevance", { storyId: "st-1", flagKey: "f", state: "MAYBE" }),
+    );
+    assert.deepEqual(
+      [
+        annotationsForTool("get-feature-flag-setup-status").readOnlyHint,
+        annotationsForTool("get-feature-flag-coverage").readOnlyHint,
+        annotationsForTool("set-story-feature-flag-relevance").readOnlyHint,
+        annotationsForTool("set-story-feature-flag-relevance").idempotentHint,
+      ],
+      [true, true, false, true],
+    );
+    assert.match(getToolDefinition("get-feature-flag-setup-status")?.description ?? "", /settingsUrl/);
+    assert.match(getToolDefinition("get-feature-flag-coverage")?.description ?? "", /untested arms only/);
   });
 
   it("maps upsert-release to server field names", async () => {
@@ -805,6 +1014,10 @@ describe("bot tools", () => {
     assert.deepEqual(await capture("get-my-tasks", {}), { path: "/api/mcp/get_my_tasks", body: {} });
     assert.deepEqual(await capture("list-tests-awaiting-verification", { limit: 5 }), {
       path: "/api/mcp/list_tests_awaiting_verification",
+      body: { limit: 5 },
+    });
+    assert.deepEqual(await capture("list-tests-with-verification-issues", { limit: 5 }), {
+      path: "/api/mcp/list_tests_with_verification_issues",
       body: { limit: 5 },
     });
     assert.deepEqual(await capture("get-qa-posture", {}), { path: "/api/mcp/get_qa_posture", body: {} });

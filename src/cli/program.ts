@@ -1,4 +1,4 @@
-import { Command, Option } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { DEFAULT_BACKEND, DEFAULT_INGRESS, postIngress, postMcp } from "../core/client.js";
@@ -40,6 +40,28 @@ export function compareSemver(a: string, b: string): number {
     if (d !== 0) return d < 0 ? -1 : 1;
   }
   return 0;
+}
+
+/** Comma-separated user story ordinals ("12", "US-12"). Throws on anything else rather than dropping it. */
+export function parseStoryOrdinalIdsFlag(flag: string, value: unknown): number[] {
+  return String(value)
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((raw) => {
+      const digits = raw.replace(/^US-/i, "");
+      if (!/^\d+$/.test(digits) || Number(digits) <= 0) {
+        throw new Error(`${flag}: "${raw}" is not a story ordinal id (use n or US-n, comma-separated)`);
+      }
+      return Number(digits);
+    });
+}
+
+/** Commander value parser for whole-number flags: rejects non-numeric input instead of silently dropping it. */
+function wholeNumberFlag(value: string): number {
+  const s = value.trim();
+  if (!/^-?\d+$/.test(s)) throw new InvalidArgumentError("Expected a whole number.");
+  return Number(s);
 }
 
 type CoverageRecordTypeAlias = "smart_test" | "manual" | "perf_test";
@@ -1919,6 +1941,191 @@ export function buildCliProgram(): Command {
     });
 
   program
+    .command("get-feature-flag-setup-status")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-feature-flag-setup-status")!.description)
+    .addOption(jsonInputOption())
+    .action(async (opts) => {
+      console.log(await runTool("get-feature-flag-setup-status", mergeBodies({}, opts.jsonInput), { postMcp }));
+    });
+
+  addReleaseLabelOption(
+    program
+      .command("get-feature-flag-coverage")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-feature-flag-coverage")!.description)
+      .addOption(jsonInputOption()),
+  )
+    .option("--story-ordinal-ids <csv>", "comma-separated story ids (12 or US-12)")
+    .option("--folder-path <path>", "plans folder scope, slash-separated (e.g. plans/stories/checkout)")
+    .option("--artifact-type <type>", "with --folder-path: USER_STORY_ARTIFACT | SCENARIO_ARTIFACT")
+    .option("--scopes <json>", "JSON array of FileScope entries ({folderPath?, ids?, artifactType?}); prefer --json-input for nested bodies")
+    .option("--branch-name <s>", "git branch (unknown branch returns HTTP 400)")
+    .option("--environment <s>")
+    .option("--window-start-millis <ms>", "window start, UTC epoch millis (default: last 30 days)", wholeNumberFlag)
+    .option("--window-end-millis <ms>", "window end, UTC epoch millis", wholeNumberFlag)
+    .option("--all-arms", "include tested arms and stories with no untested arms (sets untestedOnly=false)")
+    .option("--max-stories <n>", "max stories returned (default 20, max 100)", wholeNumberFlag)
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      if (opts.storyOrdinalIds) {
+        const ids = parseStoryOrdinalIdsFlag("--story-ordinal-ids", opts.storyOrdinalIds);
+        if (ids.length > 0) body.storyOrdinalIds = ids;
+      }
+      const scopes: Record<string, unknown>[] = [];
+      if (opts.scopes) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(String(opts.scopes));
+        } catch {
+          throw new Error("--scopes must be a JSON array");
+        }
+        if (!Array.isArray(parsed)) throw new Error("--scopes must be a JSON array");
+        scopes.push(...(parsed as Record<string, unknown>[]));
+      }
+      if (opts.folderPath) {
+        const scope: Record<string, unknown> = {
+          folderPath: String(opts.folderPath).split("/").map((p: string) => p.trim()).filter(Boolean),
+        };
+        if (opts.artifactType) scope.artifactType = String(opts.artifactType).trim().toUpperCase();
+        scopes.push(scope);
+      } else if (opts.artifactType) {
+        throw new Error("--artifact-type requires --folder-path");
+      }
+      if (scopes.length > 0) body.scopes = scopes;
+      if (opts.branchName) body.branchName = String(opts.branchName);
+      if (opts.environment) body.environment = String(opts.environment);
+      const release = cliReleaseLabel(opts);
+      if (release) body.release = release;
+      if (opts.windowStartMillis != null) body.windowStartMillis = String(opts.windowStartMillis);
+      if (opts.windowEndMillis != null) body.windowEndMillis = String(opts.windowEndMillis);
+      if (opts.allArms) body.untestedOnly = false;
+      if (opts.maxStories != null) body.maxStories = opts.maxStories;
+      console.log(await runTool("get-feature-flag-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
+    });
+
+  program
+    .command("get-pathway-coverage-setup-status")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-pathway-coverage-setup-status")!.description)
+    .addOption(jsonInputOption())
+    .action(async (opts) => {
+      console.log(
+        await runTool("get-pathway-coverage-setup-status", mergeBodies({}, opts.jsonInput), { postMcp }),
+      );
+    });
+
+  addReleaseLabelOption(
+    program
+      .command("get-pathway-coverage")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-pathway-coverage")!.description)
+      .addOption(jsonInputOption()),
+  )
+    .option("--story-ordinal-ids <csv>", "comma-separated story ids (12 or US-12)")
+    .option("--folder-path <path>", "plans folder scope, slash-separated (e.g. plans/stories/checkout)")
+    .option("--artifact-type <type>", "with --folder-path: USER_STORY_ARTIFACT | SCENARIO_ARTIFACT")
+    .option("--scopes <json>", "JSON array of FileScope entries ({folderPath?, ids?, artifactType?}); prefer --json-input for nested bodies")
+    .option("--operation-keys <csv>", "comma-separated entrypoint operation keys")
+    .option("--prod-environment <s>", "production environment (default prod)")
+    .option("--test-environments <csv>", "comma-separated test environments (default: all with data)")
+    .option("--prod-window-days <n>", "production window in days (default 30, max 90)", wholeNumberFlag)
+    .option("--test-window-days <n>", "test window in days (default 30, max 90)", wholeNumberFlag)
+    .option(
+      "--test-window-start <date>",
+      "exact test window start, inclusive: YYYY-MM-DD (UTC midnight), ISO datetime, or epoch millis; needs --test-window-end, overrides --test-window-days",
+    )
+    .option("--test-window-end <date>", "exact test window end, exclusive: same formats as --test-window-start")
+    .option("--max-entrypoints <n>", "entrypoints returned (default 20, max 500)", wholeNumberFlag)
+    .option("--max-gaps <n>", "gaps per entrypoint (default 10, max 200)", wholeNumberFlag)
+    .option("--include-story-view", "add the per-story view")
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      const csv = (value: unknown) =>
+        String(value).split(",").map((s) => s.trim()).filter(Boolean);
+      if (opts.storyOrdinalIds) {
+        const ids = parseStoryOrdinalIdsFlag("--story-ordinal-ids", opts.storyOrdinalIds);
+        if (ids.length > 0) body.storyOrdinalIds = ids;
+      }
+      const scopes: Record<string, unknown>[] = [];
+      if (opts.scopes) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(String(opts.scopes));
+        } catch {
+          throw new Error("--scopes must be a JSON array");
+        }
+        if (!Array.isArray(parsed)) throw new Error("--scopes must be a JSON array");
+        scopes.push(...(parsed as Record<string, unknown>[]));
+      }
+      if (opts.folderPath) {
+        const scope: Record<string, unknown> = {
+          folderPath: String(opts.folderPath).split("/").map((p: string) => p.trim()).filter(Boolean),
+        };
+        if (opts.artifactType) scope.artifactType = String(opts.artifactType).trim().toUpperCase();
+        scopes.push(scope);
+      } else if (opts.artifactType) {
+        throw new Error("--artifact-type requires --folder-path");
+      }
+      if (scopes.length > 0) body.scopes = scopes;
+      if (opts.operationKeys) body.operationKeys = csv(opts.operationKeys);
+      const release = cliReleaseLabel(opts);
+      if (release) body.release = release;
+      if (opts.prodEnvironment) body.prodEnvironment = String(opts.prodEnvironment).trim();
+      if (opts.testEnvironments) body.testEnvironments = csv(opts.testEnvironments);
+      for (const [key, value] of [
+        ["prodWindowDays", opts.prodWindowDays],
+        ["testWindowDays", opts.testWindowDays],
+        ["maxEntrypoints", opts.maxEntrypoints],
+        ["maxGapsPerEntrypoint", opts.maxGaps],
+      ] as const) {
+        if (value != null) body[key] = value;
+      }
+      if ((opts.testWindowStart == null) !== (opts.testWindowEnd == null)) {
+        throw new Error("--test-window-start and --test-window-end must be set together");
+      }
+      if (opts.testWindowStart != null) {
+        body.testWindowStartMillis = String(opts.testWindowStart).trim();
+        body.testWindowEndMillis = String(opts.testWindowEnd).trim();
+      }
+      if (opts.includeStoryView) body.includeStoryView = true;
+      console.log(await runTool("get-pathway-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
+    });
+
+  program
+    .command("set-story-feature-flag-relevance")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "set-story-feature-flag-relevance")!.description)
+    .addOption(jsonInputOption())
+    .option("--story-ordinal-id <n>", "story id (12 or US-12)")
+    .option("--story-id <id>", "story id (alternative to --story-ordinal-id)")
+    .option("--flag-key <key>", "feature flag key (required)")
+    .option("--state <state>", "AUTO | PINNED | EXCLUDED (AUTO removes the override)")
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      if (opts.storyOrdinalId != null) {
+        const ids = parseStoryOrdinalIdsFlag("--story-ordinal-id", opts.storyOrdinalId);
+        if (ids.length !== 1) throw new Error("--story-ordinal-id takes one story id (n or US-n)");
+        body.storyOrdinalId = ids[0];
+      }
+      if (opts.storyId) body.storyId = String(opts.storyId).trim();
+      if (opts.flagKey) body.flagKey = String(opts.flagKey).trim();
+      if (opts.state) {
+        const state = String(opts.state).trim().toUpperCase();
+        if (!["AUTO", "PINNED", "EXCLUDED"].includes(state)) {
+          throw new Error("--state must be one of AUTO, PINNED, EXCLUDED");
+        }
+        body.state = state;
+      }
+      const merged = mergeBodies(body, opts.jsonInput) as Record<string, unknown>;
+      if (!merged.flagKey || String(merged.flagKey).trim() === "") {
+        throw new Error("flagKey is required (--flag-key or --json-input)");
+      }
+      if (!merged.state) {
+        throw new Error("state is required (--state AUTO|PINNED|EXCLUDED or --json-input)");
+      }
+      if (merged.storyOrdinalId == null && !merged.storyId) {
+        throw new Error("storyOrdinalId or storyId is required (--story-ordinal-id / --story-id)");
+      }
+      console.log(await runTool("set-story-feature-flag-relevance", merged, { postMcp }));
+    });
+
+  program
     .command("list-perf-baselines")
     .description(TOOL_DEFINITIONS.find((t) => t.kebab === "list-perf-baselines")!.description)
     .addOption(jsonInputOption())
@@ -2088,6 +2295,21 @@ export function buildCliProgram(): Command {
       if (opts.limit != null && !Number.isNaN(opts.limit)) body.limit = opts.limit;
       console.log(
         await runTool("list-tests-awaiting-verification", mergeBodies(body, opts.jsonInput), { postMcp }),
+      );
+    });
+
+  program
+    .command("list-tests-with-verification-issues")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "list-tests-with-verification-issues")!.description)
+    .addOption(jsonInputOption())
+    .option("--user-id <id>", "Team member user id")
+    .option("--limit <n>", "Maximum results", (v) => parseInt(v, 10))
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      if (opts.userId) body.userId = String(opts.userId);
+      if (opts.limit != null && !Number.isNaN(opts.limit)) body.limit = opts.limit;
+      console.log(
+        await runTool("list-tests-with-verification-issues", mergeBodies(body, opts.jsonInput), { postMcp }),
       );
     });
 
@@ -2438,7 +2660,7 @@ export function buildCliProgram(): Command {
     .command("save-creds")
     .description(
       "Save the project API key for local runners (Playwright reporter, CLI, k6) in <folder>/.testchimp/mcp.json " +
-        "(Studio format: mode 0600, .testchimp/ gitignored, other servers kept) and map the folder in ~/.testchimp/projects.json. " +
+        "(Studio format: mode 0600; gitignore secrets/caches only under .testchimp/, other servers kept) and map the folder in ~/.testchimp/projects.json. " +
         "Accepts the key on stdin or copies TESTCHIMP_API_KEY already in the environment " +
         "(`testchimp workspace save-creds --folder <repo> --project-id <id>`). Also fetches via get-project-credentials " +
         "when TESTCHIMP_OAUTH_TOKEN is set. Local stdio MCP: save-workspace-creds (never prints the key). " +

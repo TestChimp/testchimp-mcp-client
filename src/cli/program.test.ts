@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { PACKAGE_VERSION, buildCliProgram } from "./program.js";
+import { PACKAGE_VERSION, buildCliProgram, parseStoryOrdinalIdsFlag } from "./program.js";
 import {
   RELEASE_LABEL_COMMANDS,
   STRAY_RELEASE_VERSION_FLAG_MESSAGE,
@@ -132,5 +132,157 @@ describe("CLI release version flags", () => {
         },
       );
     }
+  });
+});
+
+describe("CLI pathway coverage commands", () => {
+  it("registers get-pathway-coverage with the scope, window and cap options", () => {
+    const program = buildCliProgram();
+    const flags = optionFlags(program, "get-pathway-coverage");
+    for (const expected of [
+      "--story-ordinal-ids",
+      "--folder-path",
+      "--scopes",
+      "--operation-keys",
+      "--prod-environment",
+      "--test-environments",
+      "--artifact-type",
+      "--prod-window-days",
+      "--test-window-days",
+      "--test-window-start",
+      "--test-window-end",
+      "--max-entrypoints",
+      "--max-gaps",
+      "--include-story-view",
+      "--release",
+    ]) {
+      assert.ok(flags.some((f) => f.startsWith(expected)), `missing ${expected}`);
+    }
+    assert.ok(RELEASE_LABEL_COMMANDS.has("get-pathway-coverage"));
+    releaseCommand(program, "get-pathway-coverage-setup-status");
+  });
+
+  it("rejects --artifact-type without --folder-path and a non-array --scopes", async () => {
+    for (const args of [
+      ["get-pathway-coverage", "--artifact-type", "USER_STORY_ARTIFACT"],
+      ["get-pathway-coverage", "--scopes", "{}"],
+    ]) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      await assert.rejects(() => program.parseAsync(argv(...args)), Error);
+    }
+  });
+
+  it("rejects a test window with only one bound", async () => {
+    for (const flag of ["--test-window-start", "--test-window-end"]) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      await assert.rejects(
+        () => program.parseAsync(argv("get-pathway-coverage", flag, "2026-09-01")),
+        /--test-window-start and --test-window-end must be set together/,
+      );
+    }
+  });
+});
+
+describe("CLI story id and number flags", () => {
+  it("parses story ids with or without the US- prefix and rejects anything else", () => {
+    assert.deepEqual(parseStoryOrdinalIdsFlag("--story-ordinal-ids", "12, US-13,us-14"), [12, 13, 14]);
+    for (const bad of ["abc", "0", "1.5", "US-", "12,x"]) {
+      assert.throws(
+        () => parseStoryOrdinalIdsFlag("--story-ordinal-ids", bad),
+        /--story-ordinal-ids: ".*" is not a story ordinal id/,
+        bad,
+      );
+    }
+  });
+
+  it("errors on a bad --story-ordinal-ids instead of dropping it", async () => {
+    for (const command of ["get-pathway-coverage", "get-feature-flag-coverage"]) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      await assert.rejects(
+        () => program.parseAsync(argv(command, "--story-ordinal-ids", "US-12,abc")),
+        /"abc" is not a story ordinal id/,
+        command,
+      );
+    }
+  });
+
+  it("errors on non-numeric number flags instead of dropping them", async () => {
+    for (const [command, flag] of [
+      ["get-pathway-coverage", "--prod-window-days"],
+      ["get-pathway-coverage", "--test-window-days"],
+      ["get-pathway-coverage", "--max-entrypoints"],
+      ["get-pathway-coverage", "--max-gaps"],
+      ["get-feature-flag-coverage", "--max-stories"],
+      ["get-feature-flag-coverage", "--window-start-millis"],
+      ["get-feature-flag-coverage", "--window-end-millis"],
+    ] as const) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      for (const sub of program.commands) sub.exitOverride().configureOutput({ writeErr: () => {} });
+      await assert.rejects(
+        () => program.parseAsync(argv(command, flag, "ten")),
+        (err: unknown) => {
+          const e = err as { code?: string; message?: string };
+          return e.code === "commander.invalidArgument" && /Expected a whole number/.test(e.message ?? "");
+        },
+        `${command} ${flag}`,
+      );
+    }
+  });
+});
+
+describe("CLI feature flag coverage commands", () => {
+  it("registers get-feature-flag-coverage options including --story-ordinal-ids and --release", () => {
+    const program = buildCliProgram();
+    const flags = optionFlags(program, "get-feature-flag-coverage");
+    for (const expected of [
+      "--story-ordinal-ids <csv>",
+      "--branch-name <s>",
+      "--environment <s>",
+      "--release <label>",
+      "--window-start-millis <ms>",
+      "--window-end-millis <ms>",
+      "--all-arms",
+      "--max-stories <n>",
+      "--folder-path <path>",
+      "--json-input <json>",
+    ]) {
+      assert.ok(flags.some((f) => f.startsWith(expected.split(" ")[0])), `missing ${expected}`);
+    }
+    assert.ok(RELEASE_LABEL_COMMANDS.has("get-feature-flag-coverage"));
+  });
+
+  it("registers get-feature-flag-setup-status and set-story-feature-flag-relevance", () => {
+    const program = buildCliProgram();
+    releaseCommand(program, "get-feature-flag-setup-status");
+    const flags = optionFlags(program, "set-story-feature-flag-relevance");
+    for (const expected of ["--story-ordinal-id", "--story-id", "--flag-key", "--state"]) {
+      assert.ok(flags.some((f) => f.startsWith(expected)), `missing ${expected}`);
+    }
+  });
+
+  it("validates set-story-feature-flag-relevance input before calling the server", async () => {
+    for (const args of [
+      ["--story-ordinal-id", "5", "--flag-key", "f", "--state", "MAYBE"],
+      ["--story-ordinal-id", "5", "--state", "PINNED"],
+      ["--flag-key", "f", "--state", "PINNED"],
+      ["--story-ordinal-id", "5", "--flag-key", "f"],
+    ]) {
+      const program = buildCliProgram();
+      program.exitOverride();
+      await assert.rejects(() => program.parseAsync(argv("set-story-feature-flag-relevance", ...args)), Error);
+    }
+  });
+
+  it("rejects --artifact-type without --folder-path", async () => {
+    const program = buildCliProgram();
+    program.exitOverride();
+    await assert.rejects(
+      () => program.parseAsync(argv("get-feature-flag-coverage", "--artifact-type", "USER_STORY_ARTIFACT")),
+      /--artifact-type requires --folder-path/,
+    );
   });
 });

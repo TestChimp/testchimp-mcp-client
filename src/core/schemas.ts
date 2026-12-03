@@ -1529,6 +1529,11 @@ export const listTestsAwaitingVerificationInput = z.object({
   limit: z.number().int().positive().max(500).optional(),
 });
 
+export const listTestsWithVerificationIssuesInput = z.object({
+  userId: z.string().min(1).optional(),
+  limit: z.number().int().positive().max(500).optional(),
+});
+
 export const approveAgentwatchPairingInput = z.object({
   /** Printed by `testchimp bot connect --pair` on the user's computer: BASE64URL(SHA-256(verifier)). */
   pairingCode: z
@@ -1657,3 +1662,83 @@ export const selectSmartSmokeTestsInput = z.object({
   branchName: z.string().min(1).optional(),
   environment: z.string().min(1).optional(),
 });
+
+/** FileScope entry (plan scope) for feature flag coverage. */
+export const featureFlagScopeSchema = z.object({
+  folderPath: z.union([z.array(z.string()), z.string()]).optional(),
+  ids: z.array(z.string().min(1)).optional(),
+  artifactType: z.enum(["UNKNOWN_ARTIFACT_TYPE", "USER_STORY_ARTIFACT", "SCENARIO_ARTIFACT"]).optional(),
+});
+
+export const getFeatureFlagSetupStatusInput = z.object({});
+
+/** A user story ordinal: a positive integer, or the same as a string with an optional `US-` prefix ("12", "US-12"). */
+export const storyOrdinalIdSchema = z.union([
+  z.number().int().positive(),
+  z
+    .string()
+    .trim()
+    .regex(/^(?:US-)?0*[1-9]\d*$/i, "story ordinal ids are positive integers or US-<n>")
+    .transform((s) => Number(s.replace(/^US-/i, ""))),
+]);
+
+export const getFeatureFlagCoverageInput = z.object({
+  scopes: z.array(featureFlagScopeSchema).optional(),
+  /** US-<n> numeric ids. */
+  storyOrdinalIds: z.array(storyOrdinalIdSchema).optional(),
+  branchName: z.string().min(1).optional(),
+  environment: z.string().min(1).optional(),
+  windowStartMillis: z.union([z.string().min(1), z.coerce.number().int()]).optional(),
+  windowEndMillis: z.union([z.string().min(1), z.coerce.number().int()]).optional(),
+  release: z.string().min(1).optional(),
+  /** Server default true: only stories with untested arms and only their untested arms. */
+  untestedOnly: z.boolean().optional(),
+  maxStories: z.coerce.number().int().positive().max(100).optional(),
+});
+
+export const getPathwayCoverageInput = z
+  .object({
+    /** US-<n> numeric ids. Narrows to these stories (and their tests). */
+    storyOrdinalIds: z.array(storyOrdinalIdSchema).optional(),
+    /** Plan scope: story files and folders. */
+    scopes: z.array(featureFlagScopeSchema).optional(),
+    /** Only executions of this release count on the test side. */
+    release: z.string().min(1).optional(),
+    /** Narrow to these entrypoints, as operation keys from get-pathway-coverage results. */
+    operationKeys: z.array(z.string().min(1)).optional(),
+    /** Default "prod". */
+    prodEnvironment: z.string().min(1).optional(),
+    /** Default: every non-production environment with data in the test window. */
+    testEnvironments: z.array(z.string().min(1)).optional(),
+    /** Default 30, max 90. */
+    prodWindowDays: z.coerce.number().int().positive().max(90).optional(),
+    testWindowDays: z.coerce.number().int().positive().max(90).optional(),
+    /** Exact test window start (inclusive): YYYY-MM-DD (local midnight), ISO datetime, or epoch millis. */
+    testWindowStartMillis: z.union([z.string().min(1), z.number()]).optional(),
+    /** Exact test window end (exclusive), same formats. Set both bounds or neither; together they override testWindowDays. */
+    testWindowEndMillis: z.union([z.string().min(1), z.number()]).optional(),
+    /** Default 20 for agents, max 500. */
+    maxEntrypoints: z.coerce.number().int().positive().max(500).optional(),
+    /** Default 10 per entrypoint, max 200. */
+    maxGapsPerEntrypoint: z.coerce.number().int().positive().max(200).optional(),
+    /** Adds a per-story view: the gaps under the entrypoints each story's own tests reached. */
+    includeStoryView: z.boolean().optional(),
+  })
+  .refine((v) => (v.testWindowStartMillis == null) === (v.testWindowEndMillis == null), {
+    message: "testWindowStartMillis and testWindowEndMillis must be set together",
+  });
+
+export const getPathwayCoverageSetupStatusInput = z.object({});
+
+export const storyFlagRelevanceStateSchema = z.enum(["AUTO", "PINNED", "EXCLUDED"]);
+
+export const setStoryFeatureFlagRelevanceInput = z
+  .object({
+    storyOrdinalId: storyOrdinalIdSchema.optional(),
+    storyId: z.string().min(1).optional(),
+    flagKey: z.string().min(1),
+    state: storyFlagRelevanceStateSchema,
+  })
+  .refine((v) => v.storyOrdinalId != null || v.storyId != null, {
+    message: "storyOrdinalId or storyId is required",
+  });

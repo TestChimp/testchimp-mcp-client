@@ -13,7 +13,7 @@ import {
 import { runProvisionEphemeralEnvironmentAndWait, type ProgressLog } from "./ephemeralWait.js";
 import * as S from "./schemas.js";
 import { resolveGitHeadSha } from "./gitSha.js";
-import { parseDateBoundToMillis } from "./dates.js";
+import { parseDateBoundToMillis, parseUtcDateBoundToMillis } from "./dates.js";
 import { buildAgentTraceabilityPayload, resolveToolchainVersions } from "./agentTraceability.js";
 import { persistWorkspaceCreds } from "../workspace/workspaceCredsFile.js";
 
@@ -46,6 +46,18 @@ function platformToProtoEnum(platform: "web" | "ios" | "android"): string {
     default:
       return "WEB_EXECUTION_PLATFORM";
   }
+}
+
+/** FileScope bodies for plan-scoped coverage tools (folderPath as segments, optional ids and artifactType). */
+function toFileScopeBodies(scopes: { folderPath?: string[] | string; ids?: string[]; artifactType?: string }[]) {
+  return scopes.map((s) => {
+    const scope: Record<string, unknown> = {};
+    const folderPath = normalizeScope({ folderPath: s.folderPath }).folderPath;
+    if (folderPath?.length) scope.folderPath = folderPath;
+    if (s.ids?.length) scope.ids = s.ids;
+    if (s.artifactType) scope.artifactType = s.artifactType;
+    return scope;
+  });
 }
 
 function asInt64String(v: unknown): string | undefined {
@@ -1601,6 +1613,121 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    kebab: "get-feature-flag-setup-status",
+    description:
+      "Feature flag coverage setup status (read-only, never returns credentials): providerConnected, providerId, " +
+      "lastSyncAtMillis / lastSyncStatus (FF_SYNC_OK | FF_SYNC_FAILED), catalogFlagCount, anyEvaluationsIngested, " +
+      "lastEvaluationAtMillis, sourcesSeen (FRONTEND | BACKEND | FORCED, last 30 days; BACKEND missing usually means " +
+      "TESTCHIMP_FLAG_ECHO is off in the test environment), observedFlagKeys and observedUnmappedFlagKeys (flags seen on tests " +
+      "linked to no story; capped at 50), settingsUrl, coverageUrl. If the provider is not connected, give the user settingsUrl " +
+      "(Project settings > Integrations > Feature flags) so they connect it there. Never ask the user for provider credentials " +
+      "and never handle them yourself.",
+    inputSchema: S.getFeatureFlagSetupStatusInput,
+    execute: async (_args, { postMcp }) => postMcp("/api/mcp/get_feature_flag_setup_status", {}),
+  },
+  {
+    kebab: "get-feature-flag-coverage",
+    description:
+      "Feature flag arm coverage per user story (read-only). Each story lists its relevant flags and the status of each arm: " +
+      "ARM_TESTED, ARM_TESTED_FORCED, ARM_UNTESTED or ARM_IGNORED, with linkedScenarios and coveringTests (latestFailed). " +
+      "Defaults to untested arms only (untestedOnly=true: only stories with untested arms and only their untested arms; " +
+      "excluded/archived flags dropped); pass untestedOnly=false to see all arms. Filter with scopes (FileScope plan scope: " +
+      "folderPath[], ids[], artifactType), storyOrdinalIds (US-<n> numeric ids), branchName (unknown branch returns HTTP 400), " +
+      "environment, release, windowStartMillis/windowEndMillis (default last 30 days). maxStories defaults to 20 (max 100). " +
+      "Response also has matchingStoryCount, truncated, flagsRelevant, armsCovered, armsTotal, providerConnected, " +
+      "anyEvaluationsIngested, observedUnmappedFlagKeys and coverageUrl. Use get-feature-flag-setup-status when results are " +
+      "empty because the provider is not connected or no evaluations were ingested.",
+    inputSchema: S.getFeatureFlagCoverageInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.getFeatureFlagCoverageInput>;
+      const body: Record<string, unknown> = {};
+      if (a.scopes?.length) body.scopes = toFileScopeBodies(a.scopes);
+      if (a.storyOrdinalIds?.length) body.storyOrdinalIds = a.storyOrdinalIds.map((id) => String(id));
+      if (a.branchName) body.branchName = a.branchName;
+      if (a.environment) body.environment = a.environment;
+      const windowStart = asInt64String(a.windowStartMillis);
+      if (windowStart) body.windowStartMillis = windowStart;
+      const windowEnd = asInt64String(a.windowEndMillis);
+      if (windowEnd) body.windowEndMillis = windowEnd;
+      if (a.release) body.release = a.release;
+      if (a.untestedOnly != null) body.untestedOnly = a.untestedOnly;
+      if (a.maxStories != null) body.maxStories = a.maxStories;
+      return postMcp("/api/mcp/get_feature_flag_coverage", body);
+    },
+  },
+  {
+    kebab: "get-pathway-coverage",
+    description:
+      "Pathway coverage (read-only): which request paths production traffic takes through your services that no test " +
+      "exercises, ranked by traffic share, error rate and latency. Each entrypoint reports requestsPerHour, errorRate, " +
+      "pathways, untestedPathways, untestedSlices and percentTrafficFullyTested (the share of production traffic on " +
+      "pathways every node of which a test reached). Each gap carries nodePath, estimatedCount, score and an exemplar " +
+      "with the path (service and canonical names), the entrypoint (httpMethod, pathTemplate) and the most common reduced " +
+      "metadata labels: enough to write a test that exercises it. Labels are reduced values; no raw request data exists. " +
+      "Scope with storyOrdinalIds (US-<n> or n), scopes (plans folders), release or operationKeys. Windows: " +
+      "prodWindowDays and testWindowDays (default 30, max 90), or an exact test window with testWindowStartMillis " +
+      "(inclusive) and testWindowEndMillis (exclusive) together (YYYY-MM-DD as a UTC day, ISO datetime or epoch millis; " +
+      "overrides testWindowDays; the server widens it to whole UTC days). Defaults to 20 entrypoints and 10 gaps each; totals are never capped and entrypointsTruncated " +
+      "says when entrypoints were cut. The response also has scopeExecutionCount (test executions the scope matched), " +
+      "the test window used (testWindowStartMillis, testWindowEndMillis), and on ignored gaps ignoredBy (the coverage " +
+      "gap ref that ignores it). Pass includeStoryView=true for the per-story view. If the " +
+      "response is empty, call get-pathway-coverage-setup-status to see what is missing.",
+    inputSchema: S.getPathwayCoverageInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.getPathwayCoverageInput>;
+      const body: Record<string, unknown> = {};
+      if (a.storyOrdinalIds?.length) body.storyOrdinalIds = a.storyOrdinalIds;
+      if (a.scopes?.length) body.scopes = toFileScopeBodies(a.scopes);
+      if (a.release) body.release = a.release;
+      if (a.operationKeys?.length) body.operationKeys = a.operationKeys;
+      if (a.prodEnvironment) body.prodEnvironment = a.prodEnvironment;
+      if (a.testEnvironments?.length) body.testEnvironments = a.testEnvironments;
+      if (a.prodWindowDays != null) body.prodWindowDays = a.prodWindowDays;
+      if (a.testWindowDays != null) body.testWindowDays = a.testWindowDays;
+      if (a.testWindowStartMillis != null && a.testWindowEndMillis != null) {
+        const start = parseUtcDateBoundToMillis(a.testWindowStartMillis);
+        const end = parseUtcDateBoundToMillis(a.testWindowEndMillis);
+        if (start >= end) throw new Error("testWindowStartMillis must be before testWindowEndMillis");
+        body.testWindowStartMillis = String(start);
+        body.testWindowEndMillis = String(end);
+      }
+      if (a.maxEntrypoints != null) body.maxEntrypoints = a.maxEntrypoints;
+      if (a.maxGapsPerEntrypoint != null) body.maxGapsPerEntrypoint = a.maxGapsPerEntrypoint;
+      if (a.includeStoryView != null) body.includeStoryView = a.includeStoryView;
+      return postMcp("/api/mcp/get_pathway_coverage", body);
+    },
+  },
+  {
+    kebab: "get-pathway-coverage-setup-status",
+    description:
+      "Pathway coverage setup status (read-only, never returns keys): capabilityEnabled, gateways (enrolled trace gateways " +
+      "with lastSeenAtMillis, gatewayVersion and disabled), anyProdData, testEnvironmentsWithData, anyTaggedTestData (test " +
+      "traffic carries execution ids, so release and story scopes work), entrypointsSeen, unmatchedEntrypoints, and " +
+      "nextStep (TRACE_SETUP_ENROLL_GATEWAY | TRACE_SETUP_FIRST_PROD_BUNDLE | TRACE_SETUP_FIRST_TEST_BUNDLE | " +
+      "TRACE_SETUP_TAG_TESTS | TRACE_SETUP_DONE) with nextStepHint, one sentence to act on or relay. Use it when " +
+      "get-pathway-coverage is empty, and again after a fix to confirm it worked. Enrolling the gateway and sending " +
+      "traffic happen outside TestChimp: give the user nextStepHint and never handle gateway or OTLP credentials yourself.",
+    inputSchema: S.getPathwayCoverageSetupStatusInput,
+    execute: async (_args, { postMcp }) => postMcp("/api/mcp/get_pathway_coverage_setup_status", {}),
+  },
+  {
+    kebab: "set-story-feature-flag-relevance",
+    description:
+      "Set whether a feature flag is relevant to a user story (mutating, idempotent). Identify the story with storyOrdinalId " +
+      "(US-<n> numeric id) or storyId, plus flagKey and state. PINNED makes the flag relevant to the story even before any test " +
+      "runs it (its arms then show as untested until covered). EXCLUDED hides the flag from the story. AUTO removes the override " +
+      "so relevance is derived from tests again. Returns {state}.",
+    inputSchema: S.setStoryFeatureFlagRelevanceInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.setStoryFeatureFlagRelevanceInput>;
+      const body: Record<string, unknown> = { flagKey: a.flagKey, state: a.state };
+      const ordinal = asInt64String(a.storyOrdinalId);
+      if (ordinal) body.storyOrdinalId = ordinal;
+      if (a.storyId) body.storyId = a.storyId;
+      return postMcp("/api/mcp/set_story_feature_flag_relevance", body);
+    },
+  },
+  {
     kebab: "list-perf-baselines",
     description: "List promoted performance baselines, optionally filtered by TestChimp id.",
     inputSchema: S.listPerfBaselinesInput,
@@ -1817,11 +1944,28 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    kebab: "list-tests-with-verification-issues",
+    description:
+      "List SmartTests a human reviewer checked and flagged as NOT properly covering a scenario " +
+      "(testId, testName, filePath, scenarioId / scenarioOrdinalId / scenarioTitle, verificationNote with what is " +
+      "wrong, reviewedByUserId, reviewedAtMillis, latestJobId). Optional userId narrows to tests authored for that user " +
+      "(defaults to the OAuth token's user); optional limit. Read the note, fix the test, then call " +
+      "mark-tests-for-review so the flag resets and the test returns to human review.",
+    inputSchema: S.listTestsWithVerificationIssuesInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.listTestsWithVerificationIssuesInput>;
+      const body: Record<string, unknown> = {};
+      if (a.userId) body.userId = a.userId.trim();
+      if (a.limit != null) body.limit = a.limit;
+      return postMcp("/api/mcp/list_tests_with_verification_issues", body);
+    },
+  },
+  {
     kebab: "get-qa-posture",
     description:
       "Project-wide QA posture snapshot: releases (version, lifecycleStatus, due date, passed / failed / blocked / " +
       "not-attempted counts), issues (active, inProgress, blocked, openBySeverity), activeTestRuns with result " +
-      "counts, and testsAwaitingVerificationCount. Use for weekly " +
+      "counts, testsAwaitingVerificationCount and testsWithVerificationIssuesCount. Use for weekly " +
       "QA digests and release-health questions; summarise for the reader's role rather than dumping raw JSON.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/get_qa_posture", {}),

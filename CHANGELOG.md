@@ -2,6 +2,37 @@
 
 ## Unreleased
 
+### Added
+
+- `get-pathway-coverage` — `POST /api/mcp/get_pathway_coverage`. Read-only. Production request paths that no test exercises, ranked by traffic share, error rate and latency. Each entrypoint reports `percentTrafficFullyTested`, untested pathways and slices; each gap carries an exemplar (the path, the entrypoint's method and path template, and the most common reduced labels) so an agent can write a test for it. Scope with `storyOrdinalIds` (`12` or `US-12`), `scopes`, `release` or `operationKeys`; `includeStoryView` adds the per-story view. Windows: `prodWindowDays` / `testWindowDays`, or an exact test window with `testWindowStartMillis` (inclusive) and `testWindowEndMillis` (exclusive), set together, which overrides `testWindowDays`. The response includes `scopeExecutionCount`, the test window used, and `ignoredBy` on ignored gaps. Needs the `TRACE_COVERAGE` capability on the organization. CLI: `testchimp get-pathway-coverage --story-ordinal-ids 12,US-13 [--folder-path <path> [--artifact-type]] [--scopes <json>] [--release] [--operation-keys] [--prod-environment] [--test-environments] [--prod-window-days] [--test-window-days] [--test-window-start <date> --test-window-end <date>] [--max-entrypoints] [--max-gaps] [--include-story-view]`. Window dates take YYYY-MM-DD, an ISO datetime or epoch millis.
+- `get-pathway-coverage-setup-status` — `POST /api/mcp/get_pathway_coverage_setup_status`. Read-only. Enrolled gateways, whether production and test traces have arrived, whether test traffic is tagged, and the next setup step with a hint for the user. Never returns keys. CLI: `testchimp get-pathway-coverage-setup-status`.
+
+### Fixed
+
+- Story ids such as `US-12` are accepted by `get-pathway-coverage`, `get-feature-flag-coverage` and `set-story-feature-flag-relevance` (tool and CLI). Anything that is not a positive integer or `US-<n>` is rejected instead of reaching the server as null or being dropped.
+- `get-pathway-coverage` and `get-feature-flag-coverage` CLI: non-numeric values for number flags (`--max-stories`, `--window-start-millis`, `--window-end-millis`, `--prod-window-days`, `--test-window-days`, `--max-entrypoints`, `--max-gaps`) now fail with a clear error instead of being ignored.
+
+Tool count is now 98. Needs a backend with the two endpoints (see the trace coverage feature in AwareRepo). Version is not bumped here: it moves in the release change.
+
+## 2.0.8
+
+### Added
+
+- `get-feature-flag-setup-status` — `POST /api/mcp/get_feature_flag_setup_status`. Read-only. Whether a flag provider is connected and synced, whether tests have reported flag evaluations, `sourcesSeen` (FRONTEND / BACKEND / FORCED; BACKEND missing usually means `TESTCHIMP_FLAG_ECHO` is off in the test environment), observed and unmapped flag keys, plus `settingsUrl` (Project settings > Integrations > Feature flags) for the user to connect the provider. Never returns credentials; agents never handle provider credentials. CLI: `testchimp get-feature-flag-setup-status`.
+- `get-feature-flag-coverage` — `POST /api/mcp/get_feature_flag_coverage`. Read-only. Per-story feature flag arm coverage (`ARM_TESTED`, `ARM_TESTED_FORCED`, `ARM_UNTESTED`, `ARM_IGNORED`) with linked scenarios and covering tests. Untested arms only by default (`untestedOnly`), 20 stories by default (`maxStories`, max 100). Filters: `scopes` (plan FileScope), `storyOrdinalIds`, `branchName`, `environment`, `release`, `windowStartMillis` / `windowEndMillis`. CLI: `testchimp get-feature-flag-coverage --story-ordinal-ids 12,13 [--folder-path plans/stories/checkout] [--branch-name] [--environment] [--release] [--window-start-millis] [--window-end-millis] [--all-arms] [--max-stories]`.
+- `set-story-feature-flag-relevance` — `POST /api/mcp/set_story_feature_flag_relevance`. Mutating, idempotent. `PINNED` makes a flag relevant to a story before any test runs it, `EXCLUDED` hides it, `AUTO` removes the override. CLI: `testchimp set-story-feature-flag-relevance --story-ordinal-id 12 --flag-key new-checkout --state PINNED`.
+
+Tool count is now 96. Needs a backend with the three endpoints. `server.json` version is 2.0.8. Do not run `mcp-publisher` from this change.
+
+## 2.0.7
+
+### Added
+
+- `list-tests-with-verification-issues` — `POST /api/mcp/list_tests_with_verification_issues`. Tests the signed-in user wrote that a human reviewer flagged as not properly covering a scenario, with the reviewer's note saying what is wrong. Optional `userId` and `limit`. Fix the test, then call `mark-tests-for-review` so the flag resets and the test returns to human review. CLI: `testchimp list-tests-with-verification-issues`. Needs a backend with the endpoint.
+- `get-qa-posture` now includes `testsWithVerificationIssuesCount` (distinct tests with a flagged scenario).
+
+`server.json` version is 2.0.7. Do not run `mcp-publisher` from this change.
+
 ## 2.0.6
 
 ### Added

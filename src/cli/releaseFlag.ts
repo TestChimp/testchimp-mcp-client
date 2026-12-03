@@ -22,6 +22,8 @@ export const RELEASE_LABEL_COMMANDS = new Set([
   "list-test-scenarios-for-scope",
   "list-issues",
   "list-perf-runs",
+  "get-feature-flag-coverage",
+  "get-pathway-coverage",
   "get-truecoverage-events",
   "get-truecoverage-event-details",
   "get-truecoverage-child-event-tree",
