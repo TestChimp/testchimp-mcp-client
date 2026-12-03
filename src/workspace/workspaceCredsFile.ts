@@ -15,8 +15,15 @@ import { canonicalizePath, upsertWorkspaceFolder } from "./projectsRegistry.js";
 
 export const WORKSPACE_DIR = ".testchimp";
 const SERVER_NAME = "testchimp";
-const GITIGNORE_ENTRY = ".testchimp/";
-const GITIGNORE_ALIASES = new Set([GITIGNORE_ENTRY, ".testchimp", "/.testchimp/", "/.testchimp"]);
+/** Legacy whole-dir ignores — replace with secret/cache entries so committed config (git-sync.yml, coverage.json) can live under `.testchimp/`. */
+const GITIGNORE_DIR_ALIASES = new Set([".testchimp/", ".testchimp", "/.testchimp/", "/.testchimp"]);
+/** Secrets and local caches only; do not ignore the whole `.testchimp/` directory. */
+export const TESTCHIMP_GITIGNORE_SECRET_ENTRIES = [
+  ".testchimp/creds.json",
+  ".testchimp/mcp.json",
+  ".testchimp/coverage/",
+] as const;
+const GITIGNORE_COMMENT = "# TestChimp local secrets and caches (keep git-sync.yml / coverage.json committed)";
 
 export type WorkspaceCredsInput = {
   apiKey: string;
@@ -87,17 +94,41 @@ function readServers(path: string): Record<string, unknown> {
   return { ...(servers as Record<string, unknown>) };
 }
 
-/** Same rule as Studio's ensureGitignoreHasTestchimp. Returns true when .gitignore was created or changed. */
+/**
+ * Ensure `.gitignore` ignores TestChimp secrets/caches under `.testchimp/`, not the whole directory
+ * (so `.testchimp/git-sync.yml` and `.testchimp/coverage.json` can be committed). Same rule as Studio.
+ * Migrates a legacy `.testchimp/` directory ignore to the secret entries. Returns true when changed.
+ */
 export function ensureGitignoreHasTestchimp(root: string): boolean {
   const gi = join(root, ".gitignore");
+  const block = `${GITIGNORE_COMMENT}\n${TESTCHIMP_GITIGNORE_SECRET_ENTRIES.join("\n")}\n`;
   if (!existsSync(gi)) {
-    writeAtomic(gi, `${GITIGNORE_ENTRY}\n`, 0o644);
+    writeAtomic(gi, block, 0o644);
     return true;
   }
   const raw = readFileSync(gi, "utf8");
-  if (raw.split(/\r?\n/).some((l) => GITIGNORE_ALIASES.has(l.trim()))) return false;
-  const suffix = raw.endsWith("\n") || raw.length === 0 ? "" : "\n";
-  writeAtomic(gi, `${raw}${suffix}\n# TestChimp Studio local project config (credentials)\n${GITIGNORE_ENTRY}\n`, 0o644);
+  const lines = raw.split(/\r?\n/);
+  const trimmed = lines.map((l) => l.trim());
+  const hadDirIgnore = trimmed.some((l) => GITIGNORE_DIR_ALIASES.has(l));
+  const missingSecrets = TESTCHIMP_GITIGNORE_SECRET_ENTRIES.filter((e) => !trimmed.includes(e));
+  if (!hadDirIgnore && missingSecrets.length === 0) return false;
+
+  let nextLines = lines;
+  if (hadDirIgnore) {
+    nextLines = lines.filter((l) => {
+      const t = l.trim();
+      return !GITIGNORE_DIR_ALIASES.has(t) && t !== "# TestChimp Studio local project config (credentials)";
+    });
+  }
+  let next = nextLines.join("\n");
+  if (hadDirIgnore || missingSecrets.length === TESTCHIMP_GITIGNORE_SECRET_ENTRIES.length) {
+    const suffix = next.endsWith("\n") || next.length === 0 ? "" : "\n";
+    next = `${next}${suffix}\n${block}`;
+  } else if (missingSecrets.length > 0) {
+    const suffix = next.endsWith("\n") || next.length === 0 ? "" : "\n";
+    next = `${next}${suffix}${missingSecrets.join("\n")}\n`;
+  }
+  writeAtomic(gi, next.endsWith("\n") ? next : `${next}\n`, 0o644);
   return true;
 }
 

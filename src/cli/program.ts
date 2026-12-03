@@ -2660,7 +2660,7 @@ export function buildCliProgram(): Command {
     .command("save-creds")
     .description(
       "Save the project API key for local runners (Playwright reporter, CLI, k6) in <folder>/.testchimp/mcp.json " +
-        "(Studio format: mode 0600, .testchimp/ gitignored, other servers kept) and map the folder in ~/.testchimp/projects.json. " +
+        "(Studio format: mode 0600; gitignore secrets/caches only under .testchimp/, other servers kept) and map the folder in ~/.testchimp/projects.json. " +
         "Accepts the key on stdin or copies TESTCHIMP_API_KEY already in the environment " +
         "(`testchimp workspace save-creds --folder <repo> --project-id <id>`). Also fetches via get-project-credentials " +
         "when TESTCHIMP_OAUTH_TOKEN is set. Local stdio MCP: save-workspace-creds (never prints the key). " +
