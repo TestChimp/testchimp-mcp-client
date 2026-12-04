@@ -244,9 +244,9 @@ describe("MCP API 2.0 consolidations", () => {
     return { request, result };
   }
 
-  it("registers 99 MCP 2.0 tools", () => {
-    assert.equal(TOOL_DEFINITIONS.length, 99);
-    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 99);
+  it("registers 100 MCP 2.0 tools", () => {
+    assert.equal(TOOL_DEFINITIONS.length, 100);
+    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 100);
   });
 
   it("advertises extended get-org-capabilities fields", () => {
@@ -576,7 +576,39 @@ describe("MCP API 2.0 consolidations", () => {
     assert.match(getToolDefinition("get-pathway-coverage")?.description ?? "", /exemplar/);
   });
 
-  it("maps release code coverage", async () => {
+  it("maps get-code-coverage", async () => {
+    assert.deepEqual((await capture("get-code-coverage", {})).request, {
+      path: "/api/mcp/get_code_coverage",
+      body: {},
+    });
+    assert.deepEqual(
+      (
+        await capture("get-code-coverage", {
+          release: " 1.2 ",
+          coverageScope: "all",
+          states: ["NOT_EXECUTED", "CODE_COVERAGE_PARTIAL"],
+          componentName: "web",
+          pathPrefix: "apps/web",
+          limit: 50,
+          includeDeleted: true,
+          functionId: "abc",
+        })
+      ).request?.body,
+      {
+        release: "1.2",
+        coverageScope: "CODE_COVERAGE_SCOPE_ALL",
+        states: ["CODE_COVERAGE_NOT_EXECUTED", "CODE_COVERAGE_PARTIAL"],
+        componentName: "web",
+        pathPrefix: "apps/web",
+        limit: 50,
+        includeDeleted: true,
+        functionId: "abc",
+      },
+    );
+    assert.equal(annotationsForTool("get-code-coverage").readOnlyHint, true);
+  });
+
+  it("maps release code coverage (deprecated alias)", async () => {
     assert.deepEqual((await capture("get-release-code-coverage", { release: " 1.2 " })).request, {
       path: "/api/mcp/get_release_code_coverage",
       body: { release: "1.2" },

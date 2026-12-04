@@ -203,9 +203,18 @@ describe("CLI story id and number flags", () => {
     const scan = coverage.commands.find((c) => c.name() === "release-scan");
     assert.ok(scan, "missing coverage release-scan");
     const flags = scan.options.map((o) => o.flags);
-    for (const f of ["--release <label>", "--head-sha <sha>", "--prior-sha <sha>", "--first-release", "--dry-run"]) {
+    for (const f of [
+      "--release <label>",
+      "--head-sha <sha>",
+      "--prior-sha <sha>",
+      "--first-release",
+      "--scope <changed|all>",
+      "--dry-run",
+    ]) {
       assert.ok(flags.includes(f), `release-scan missing ${f}`);
     }
+    assert.ok(optionFlags(program, "get-code-coverage").includes("--states <csv>"));
+    assert.ok(optionFlags(program, "get-code-coverage").includes("--scope <changed|all>"));
     assert.ok(optionFlags(program, "get-release-code-coverage").includes("--states <csv>"));
   });
 

@@ -1753,19 +1753,46 @@ export const codeCoverageStateSchema = z.enum([
   "NOT_INSTRUMENTED",
 ]);
 
+const codeCoverageStatesField = z
+  .array(
+    z
+      .string()
+      .min(1)
+      .transform((v) => v.trim().toUpperCase().replace(/^CODE_COVERAGE_/, ""))
+      .pipe(codeCoverageStateSchema),
+  )
+  .optional();
+
+export const codeCoverageScopeSchema = z
+  .string()
+  .min(1)
+  .transform((v) => v.trim().toUpperCase().replace(/^CODE_COVERAGE_SCOPE_/, ""))
+  .pipe(z.enum(["CHANGED", "ALL"]));
+
+/** Preferred tool: optional release (latest when blank), CHANGED|ALL scope, optional function drill-down. */
+export const getCodeCoverageInput = z.object({
+  /** Release catalog version / label. Omit to use the latest non-archived catalog release. */
+  release: z.string().min(1).optional(),
+  /** CHANGED (default): delta since prior release. ALL: full inventory at head. */
+  coverageScope: codeCoverageScopeSchema.optional(),
+  /** Only functions in these states (default: all). Accepts COVERED or CODE_COVERAGE_COVERED. */
+  states: codeCoverageStatesField,
+  componentName: z.string().min(1).optional(),
+  /** Repo-relative path prefix, e.g. "apps/web/src/checkout". */
+  pathPrefix: z.string().min(1).optional(),
+  limit: z.coerce.number().int().positive().max(1000).optional(),
+  pageToken: z.string().min(1).optional(),
+  includeDeleted: z.boolean().optional(),
+  /** When set, also return drill-down (missed lines, batches, tests) for this function. */
+  functionId: z.string().min(1).optional(),
+});
+
+/** @deprecated Prefer getCodeCoverageInput / get-code-coverage. Requires release; CHANGED scope. */
 export const getReleaseCodeCoverageInput = z.object({
   /** Release catalog version / label. */
   release: z.string().min(1),
   /** Only functions in these states (default: all). Accepts COVERED or CODE_COVERAGE_COVERED. */
-  states: z
-    .array(
-      z
-        .string()
-        .min(1)
-        .transform((v) => v.trim().toUpperCase().replace(/^CODE_COVERAGE_/, ""))
-        .pipe(codeCoverageStateSchema),
-    )
-    .optional(),
+  states: codeCoverageStatesField,
   componentName: z.string().min(1).optional(),
   /** Repo-relative path prefix, e.g. "apps/web/src/checkout". */
   pathPrefix: z.string().min(1).optional(),

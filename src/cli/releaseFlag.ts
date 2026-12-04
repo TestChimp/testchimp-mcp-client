@@ -24,6 +24,7 @@ export const RELEASE_LABEL_COMMANDS = new Set([
   "list-perf-runs",
   "get-feature-flag-coverage",
   "get-pathway-coverage",
+  "get-code-coverage",
   "get-release-code-coverage",
   "release-scan",
   "get-truecoverage-events",

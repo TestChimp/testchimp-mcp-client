@@ -109,19 +109,23 @@ describe("workspace creds file (Studio format)", () => {
     assert.equal(readFileSync(workspaceMcpJsonPath(root), "utf8"), "{ not json");
   });
 
-  it("adds .testchimp/ to .gitignore the way Studio does", () => {
+  it("adds secret/cache .testchimp entries to .gitignore (not the whole dir)", () => {
+    const secretBlock =
+      "# TestChimp local secrets and caches (keep git-sync.yml / coverage.json committed)\n" +
+      ".testchimp/creds.json\n" +
+      ".testchimp/mcp.json\n" +
+      ".testchimp/coverage/\n";
     assert.equal(save(PROD).gitignoreUpdated, true);
-    assert.equal(readFileSync(join(root, ".gitignore"), "utf8"), ".testchimp/\n");
+    assert.equal(readFileSync(join(root, ".gitignore"), "utf8"), secretBlock);
     assert.equal(ensureGitignoreHasTestchimp(root), false);
 
     writeFileSync(join(root, ".gitignore"), "node_modules");
     assert.equal(ensureGitignoreHasTestchimp(root), true);
-    assert.equal(
-      readFileSync(join(root, ".gitignore"), "utf8"),
-      "node_modules\n\n# TestChimp Studio local project config (credentials)\n.testchimp/\n",
-    );
+    assert.equal(readFileSync(join(root, ".gitignore"), "utf8"), `node_modules\n\n${secretBlock}`);
+    // Legacy whole-dir ignore is migrated to the secret entries.
     writeFileSync(join(root, ".gitignore"), "/.testchimp\n");
-    assert.equal(ensureGitignoreHasTestchimp(root), false);
+    assert.equal(ensureGitignoreHasTestchimp(root), true);
+    assert.equal(readFileSync(join(root, ".gitignore"), "utf8"), `\n${secretBlock}`);
   });
 });
 

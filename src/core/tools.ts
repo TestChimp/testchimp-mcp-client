@@ -1656,17 +1656,43 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    kebab: "get-code-coverage",
+    description:
+      "Code coverage for a release (read-only): which functions are in scope and whether E2E tests executed them. " +
+      "Omit release to use the latest non-archived catalog release (resolvedLatestRelease=true). coverageScope defaults " +
+      "to CHANGED (delta since prior release); ALL is the full inventory at head (requires a prior release-scan " +
+      "--scope all). Optional functionId adds drill-down (missedRelLines, batches, tests, functionFound). Functions " +
+      "are grouped by componentName, then path; each has functionId, displaySignature, path, startLine/endLine, " +
+      "changeKind (CODE_CHANGE_NEW|MODIFIED|MOVED|SIGNATURE_CHANGED) and state (UNMEASURED = no coverage batch yet, " +
+      "COVERED, PARTIAL, CHANGED_AFTER_LAST_TEST, NOT_EXECUTED, NOT_REACHED, NOT_INSTRUMENTED). Response has " +
+      "changeSetStatus (CODE_CHANGE_SET_MISSING | UPLOADING | AVAILABLE), coverageScope, headSha, priorSha, summary " +
+      "by state and component, totalMatching and nextPageToken. Filter with states, componentName, pathPrefix; page " +
+      "with limit (default 200, max 1000) and pageToken; includeDeleted adds removed functions. When changeSetStatus " +
+      "is MISSING, run the returned releaseScanCommand in the repo, then call again.",
+    inputSchema: S.getCodeCoverageInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.getCodeCoverageInput>;
+      const body: Record<string, unknown> = {};
+      if (a.release?.trim()) body.release = a.release.trim();
+      if (a.coverageScope) body.coverageScope = mcpEnum("CODE_COVERAGE_SCOPE_", a.coverageScope);
+      if (a.states?.length) body.states = a.states.map((s) => mcpEnum("CODE_COVERAGE_", s));
+      if (a.componentName?.trim()) body.componentName = a.componentName.trim();
+      if (a.pathPrefix?.trim()) body.pathPrefix = a.pathPrefix.trim();
+      if (a.limit != null) body.limit = a.limit;
+      if (a.pageToken?.trim()) body.pageToken = a.pageToken.trim();
+      if (a.includeDeleted != null) body.includeDeleted = a.includeDeleted;
+      if (a.functionId?.trim()) body.functionId = a.functionId.trim();
+      return postMcp("/api/mcp/get_code_coverage", body);
+    },
+  },
+  {
     kebab: "get-release-code-coverage",
     description:
-      "Code change coverage for a release (read-only): which functions changed since the prior release and whether " +
-      "E2E tests executed them. Functions are grouped by componentName, then path; each has functionId, displaySignature, " +
-      "path, startLine/endLine, changeKind (CODE_CHANGE_NEW|MODIFIED|MOVED|SIGNATURE_CHANGED) and state " +
-      "(UNMEASURED = no coverage batch yet, COVERED, PARTIAL, CHANGED_AFTER_LAST_TEST, NOT_EXECUTED, NOT_REACHED, " +
-      "NOT_INSTRUMENTED). Response has changeSetStatus (CODE_CHANGE_SET_MISSING | UPLOADING | AVAILABLE), headSha, priorSha, " +
-      "summary by state and component, totalMatching and nextPageToken. Filter with states, componentName, pathPrefix; " +
-      "page with limit (default 200, max 1000) and pageToken; includeDeleted adds removed functions. When " +
-      "changeSetStatus is MISSING, run the returned releaseScanCommand (`testchimp coverage release-scan --release <v>`) " +
-      "in the repo, then call again.",
+      "Deprecated alias of get-code-coverage with coverageScope=CHANGED and release required. Prefer get-code-coverage " +
+      "(optional release → latest, optional functionId, CHANGED|ALL scope). Code change coverage for a release " +
+      "(read-only): which functions changed since the prior release and whether E2E tests executed them. Response has " +
+      "changeSetStatus, headSha, priorSha, summary, totalMatching and nextPageToken. When changeSetStatus is MISSING, " +
+      "run releaseScanCommand (`testchimp coverage release-scan --release <v>`) in the repo, then call again.",
     inputSchema: S.getReleaseCodeCoverageInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.getReleaseCodeCoverageInput>;

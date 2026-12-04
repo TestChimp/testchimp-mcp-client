@@ -113,6 +113,7 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotationsHints> = {
   "get-feature-flag-setup-status": readOnly("Get Feature Flag Setup Status"),
   "get-feature-flag-coverage": readOnly("Get Feature Flag Coverage"),
   "get-pathway-coverage": readOnly("Get Pathway Coverage"),
+  "get-code-coverage": readOnly("Get Code Coverage"),
   "get-release-code-coverage": readOnly("Get Release Code Coverage"),
   "get-pathway-coverage-setup-status": readOnly("Get Pathway Coverage Setup Status"),
   "set-story-feature-flag-relevance": mutating("Set Story Feature Flag Relevance", { idempotent: true }),

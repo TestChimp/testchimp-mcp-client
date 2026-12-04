@@ -90,10 +90,14 @@ function deletedBody(f: ScannedDeletedFunction): Record<string, unknown> {
   };
 }
 
+export type CoverageScanScope = "changed" | "all";
+
 export interface UploadPlanOptions {
   release: string;
   uploadId?: string;
   maxPerRequest?: number;
+  /** CHANGED (default) or ALL full-inventory universe for this release. */
+  scope?: CoverageScanScope;
 }
 
 /**
@@ -103,6 +107,8 @@ export interface UploadPlanOptions {
 export function buildUploadRequests(cs: ScannedChangeSet, opts: UploadPlanOptions): Record<string, unknown>[] {
   const max = Math.max(1, opts.maxPerRequest ?? MAX_FUNCTIONS_PER_REQUEST);
   const uploadId = opts.uploadId ?? randomUUID();
+  const coverageScope =
+    opts.scope === "all" ? "CODE_COVERAGE_SCOPE_ALL" : "CODE_COVERAGE_SCOPE_CHANGED";
   type Item = { c: ScannedChangedFunction } | { d: ScannedDeletedFunction };
   const items: Item[] = [...cs.changed.map((c): Item => ({ c })), ...cs.deleted.map((d): Item => ({ d }))];
   const chunkCount = Math.max(1, Math.ceil(items.length / max));
@@ -125,6 +131,7 @@ export function buildUploadRequests(cs: ScannedChangeSet, opts: UploadPlanOption
       chunkCount,
       changed,
       deleted,
+      coverageScope,
     };
     if (cs.priorSha) req.priorSha = cs.priorSha;
     requests.push(req);
@@ -190,6 +197,11 @@ export interface ReleaseScanInput {
   priorSha?: string;
   /** Treat the release as having no prior: every function at head counts as changed. */
   firstRelease?: boolean;
+  /**
+   * Reporting universe. `changed` (default) is the delta since the prior release.
+   * `all` inventories every function at head (forces a full scan; uploads as CODE_COVERAGE_SCOPE_ALL).
+   */
+  scope?: CoverageScanScope;
   configPath?: string;
   noCache?: boolean;
   dryRun?: boolean;
@@ -215,6 +227,7 @@ export interface ReleaseScanResult {
   headSha: string;
   priorSha: string | null;
   firstRelease: boolean;
+  scope: CoverageScanScope;
   changed: number;
   deleted: number;
   requests: number;
@@ -223,15 +236,18 @@ export interface ReleaseScanResult {
 }
 
 export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanDeps): Promise<ReleaseScanResult> {
+  const scope: CoverageScanScope = input.scope === "all" ? "all" : "changed";
+  // Full-inventory uploads treat head as the entire universe (same scan shape as a first release).
+  const forceFullInventory = scope === "all" || Boolean(input.firstRelease);
   let headSha = input.headSha?.trim() || undefined;
-  let priorSha = input.firstRelease ? undefined : input.priorSha?.trim() || undefined;
-  if (!headSha || (!priorSha && !input.firstRelease)) {
+  let priorSha = forceFullInventory ? undefined : input.priorSha?.trim() || undefined;
+  if (!headSha || (!priorSha && !forceFullInventory)) {
     let fromRelease: ReleaseShas = {};
     try {
       fromRelease = shasFromReleaseResponse(await deps.fetchRelease(input.release));
     } catch (e) {
       // Guessing "first release" here would flag every function as changed, so refuse instead.
-      if (!input.firstRelease) {
+      if (!forceFullInventory) {
         throw new Error(
           `Could not read release ${input.release} (${(e as Error).message}). ` +
             "Restricted CI keys cannot read releases: pass --head-sha and --prior-sha (or --first-release).",
@@ -239,7 +255,7 @@ export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanD
       }
     }
     headSha = headSha || fromRelease.headSha;
-    if (!input.firstRelease && fromRelease.windowKnown) {
+    if (!forceFullInventory && fromRelease.windowKnown) {
       priorSha = priorSha || fromRelease.priorSha;
       if (!priorSha && !fromRelease.firstRelease && !fromRelease.priorCreatedMillis) {
         throw new Error(
@@ -263,7 +279,7 @@ export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanD
           throw new Error("Cannot tell which commit the release is: pass --head-sha, or run inside the git repo.");
         }
       }
-    } else if (!input.firstRelease) {
+    } else if (!forceFullInventory) {
       priorSha = priorSha || fromRelease.priorSha;
       if (!priorSha && fromRelease.priorReleaseVersion) {
         throw new Error(
@@ -280,10 +296,10 @@ export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanD
   const firstRelease = !priorSha;
   const cs = await deps.scan({ headSha, priorSha: priorSha ?? null, configPath: input.configPath, noCache: input.noCache });
   const uploadId = randomUUID();
-  const requests = buildUploadRequests(cs, { release: input.release, uploadId });
+  const requests = buildUploadRequests(cs, { release: input.release, uploadId, scope });
   deps.log(
-    `${firstRelease ? "First release" : `${priorSha!.slice(0, 8)}..${headSha.slice(0, 8)}`}: ` +
-      `${cs.changed.length} changed, ${cs.deleted.length} deleted function(s), ${requests.length} request(s).`,
+    `${scope === "all" ? "Full inventory" : firstRelease ? "First release" : `${priorSha!.slice(0, 8)}..${headSha.slice(0, 8)}`}: ` +
+      `${cs.changed.length} changed, ${cs.deleted.length} deleted function(s), ${requests.length} request(s) (scope=${scope}).`,
   );
   if (!input.dryRun) {
     for (const [i, body] of requests.entries()) {
@@ -296,6 +312,7 @@ export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanD
     headSha,
     priorSha: priorSha ?? null,
     firstRelease,
+    scope,
     changed: cs.changed.length,
     deleted: cs.deleted.length,
     requests: requests.length,

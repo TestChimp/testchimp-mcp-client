@@ -90,6 +90,12 @@ describe("buildUploadRequests", () => {
     const [req] = buildUploadRequests(cs(1, 0, { priorSha: null, firstRelease: true }), { release: "1.0" });
     assert.equal("priorSha" in req, false);
     assert.equal(req.firstRelease, true);
+    assert.equal(req.coverageScope, "CODE_COVERAGE_SCOPE_CHANGED");
+  });
+
+  it("marks ALL scope on upload", () => {
+    const [req] = buildUploadRequests(cs(1), { release: "1.0", scope: "all" });
+    assert.equal(req.coverageScope, "CODE_COVERAGE_SCOPE_ALL");
   });
 });
 
@@ -245,5 +251,21 @@ describe("runReleaseScan", () => {
     const r = await runReleaseScan({ release: "1.1", dryRun: true }, d);
     assert.equal(posts.length, 0);
     assert.equal(r.uploaded, false);
+  });
+
+  it("--scope all inventories every function and uploads ALL universe", async () => {
+    const { d, posts, scans } = deps();
+    const r = await runReleaseScan({ release: "1.1", scope: "all" }, d);
+    assert.equal(scans[0].priorSha, null);
+    assert.equal(r.scope, "all");
+    assert.equal(r.firstRelease, true);
+    assert.equal(posts[0].body.coverageScope, "CODE_COVERAGE_SCOPE_ALL");
+  });
+
+  it("default scope is changed", async () => {
+    const { d, posts } = deps();
+    const r = await runReleaseScan({ release: "1.1" }, d);
+    assert.equal(r.scope, "changed");
+    assert.equal(posts[0].body.coverageScope, "CODE_COVERAGE_SCOPE_CHANGED");
   });
 });

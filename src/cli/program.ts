@@ -2019,6 +2019,39 @@ export function buildCliProgram(): Command {
 
   addReleaseLabelOption(
     program
+      .command("get-code-coverage")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-code-coverage")!.description)
+      .addOption(jsonInputOption()),
+  )
+    .option("--scope <changed|all>", "CHANGED (default): delta since prior; ALL: full inventory at head")
+    .option("--states <csv>", "only these states, e.g. NOT_EXECUTED,CHANGED_AFTER_LAST_TEST")
+    .option("--component <name>", "only this component")
+    .option("--path-prefix <path>", "repo-relative path prefix")
+    .option("--limit <n>", "page size (default 200, max 1000)", wholeNumberFlag)
+    .option("--page-token <token>", "page token from a previous response")
+    .option("--include-deleted", "also list functions deleted since the prior release")
+    .option("--function-id <id>", "drill-down for one function (missed lines, batches, tests)")
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      const release = cliReleaseLabel(opts);
+      if (release) body.release = release;
+      if (opts.scope) {
+        const s = String(opts.scope).trim().toUpperCase();
+        if (s !== "CHANGED" && s !== "ALL") throw new Error("--scope must be changed or all");
+        body.coverageScope = s;
+      }
+      if (opts.states) body.states = String(opts.states).split(",").map((x: string) => x.trim().toUpperCase()).filter(Boolean);
+      if (opts.component) body.componentName = String(opts.component).trim();
+      if (opts.pathPrefix) body.pathPrefix = String(opts.pathPrefix).trim();
+      if (opts.limit != null) body.limit = opts.limit;
+      if (opts.pageToken) body.pageToken = String(opts.pageToken).trim();
+      if (opts.includeDeleted) body.includeDeleted = true;
+      if (opts.functionId) body.functionId = String(opts.functionId).trim();
+      console.log(await runTool("get-code-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
+    });
+
+  addReleaseLabelOption(
+    program
       .command("get-release-code-coverage")
       .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-release-code-coverage")!.description)
       .addOption(jsonInputOption()),
@@ -2052,13 +2085,15 @@ export function buildCliProgram(): Command {
         "Find the functions that changed between the prior release's commit and this release's commit (read from git " +
           "objects, nothing leaves your machine but hashes, signatures, paths and line numbers) and upload them. " +
           "Reads .testchimp/coverage.json for components (whole repo if absent). Needs @testchimp/code-coverage. " +
-          "With a project key the commits come from the release; with a restricted CI key pass --head-sha and --prior-sha.",
+          "With a project key the commits come from the release; with a restricted CI key pass --head-sha and --prior-sha. " +
+          "--scope all inventories every function at head (full universe); default is changed (delta).",
       ),
     "Release version / label to attach the change set to (required)",
   )
     .option("--head-sha <sha>", "release head commit (default: the release's git commit)")
     .option("--prior-sha <sha>", "prior release commit (default: the prior release's git commit)")
     .option("--first-release", "treat every function at head as changed (no prior release)")
+    .option("--scope <changed|all>", "changed (default): delta since prior; all: full inventory at head")
     .option("--config <path>", "coverage config (default .testchimp/coverage.json)")
     .option("--no-cache", "do not use ~/.testchimp/cache/code-inventory")
     .option("--dry-run", "scan and report; upload nothing")
@@ -2066,12 +2101,19 @@ export function buildCliProgram(): Command {
     .action(async (opts) => {
       const release = cliReleaseLabel(opts);
       if (!release) throw new Error("--release <label> is required");
+      let scope: "changed" | "all" = "changed";
+      if (opts.scope) {
+        const s = String(opts.scope).trim().toLowerCase();
+        if (s !== "changed" && s !== "all") throw new Error("--scope must be changed or all");
+        scope = s;
+      }
       const result = await runReleaseScan(
         {
           release,
           headSha: opts.headSha,
           priorSha: opts.priorSha,
           firstRelease: Boolean(opts.firstRelease),
+          scope,
           configPath: opts.config,
           noCache: opts.cache === false,
           dryRun: Boolean(opts.dryRun),
@@ -2085,7 +2127,7 @@ export function buildCliProgram(): Command {
           log: (line) => console.error(line),
         },
       );
-      console.log(opts.json ? JSON.stringify(result, null, 2) : `${result.uploaded ? "Uploaded" : "Scanned (dry run)"}: ${result.changed} changed, ${result.deleted} deleted for ${result.release}`);
+      console.log(opts.json ? JSON.stringify(result, null, 2) : `${result.uploaded ? "Uploaded" : "Scanned (dry run)"}: ${result.changed} changed, ${result.deleted} deleted for ${result.release} (scope=${result.scope})`);
     });
 
   coverage
