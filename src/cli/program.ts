@@ -7,8 +7,9 @@ import { runTool } from "../core/tools.js";
 import { TOOL_DEFINITIONS } from "../core/tools.js";
 import { resolveGitHeadSha } from "../core/gitSha.js";
 import { runReleaseScan } from "../coverage/releaseScan.js";
-import { commitBefore, scanChangeSet, loadCoverageConfig } from "../coverage/scanner.js";
+import { commitBefore, scanChangeSet, loadCoverageConfig, loadScanner } from "../coverage/scanner.js";
 import { realProbes, runDoctor } from "../coverage/doctor.js";
+import { runCollect } from "../coverage/collect.js";
 import { PACKAGE_VERSION } from "../core/version.js";
 import {
   addReleaseLabelOption,
@@ -2084,6 +2085,22 @@ export function buildCliProgram(): Command {
         },
       );
       console.log(opts.json ? JSON.stringify(result, null, 2) : `${result.uploaded ? "Uploaded" : "Scanned (dry run)"}: ${result.changed} changed, ${result.deleted} deleted for ${result.release}`);
+    });
+
+  coverage
+    .command("collect")
+    .description("Finish deferred collectors for a batch (coverage.py): run after the Python server has exited. Reads the data, uploads function evidence and closes the collector.")
+    .requiredOption("--batch <id>", "batch invocation id (the reporter prints it; also in .testchimp-batch-invocation-id)")
+    .option("--config <path>", "coverage config (default .testchimp/coverage.json)")
+    .option("--python <bin>", "python interpreter that has coverage installed (default python3)")
+    .action(async (opts) => {
+      const lib = await loadScanner();
+      const results = await runCollect(
+        { batchId: opts.batch, configPath: opts.config, python: opts.python },
+        { lib, post: postIngress, log: (l) => console.error(l) },
+      );
+      for (const r of results) console.log(`${r.component}: ${r.status}${r.functions ? ` (${r.functions} functions)` : ""}`);
+      if (results.some((r) => r.status !== "CODE_COLLECTOR_OK")) process.exitCode = 1;
     });
 
   coverage

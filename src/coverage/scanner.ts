@@ -11,7 +11,7 @@ export const SCANNER_MISSING_MESSAGE =
   `Code coverage needs ${PACKAGE}. Install it in this project (npm i -D ${PACKAGE}) ` +
   `or run with npx -p @testchimp/cli -p ${PACKAGE} testchimp coverage release-scan ...`;
 
-async function loadScanner(): Promise<any> {
+export async function loadScanner(): Promise<any> {
   try {
     // A variable specifier keeps TypeScript from requiring the package at build time.
     const name: string = PACKAGE;
