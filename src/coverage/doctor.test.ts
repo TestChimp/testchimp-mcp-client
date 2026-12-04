@@ -23,6 +23,10 @@ describe("coverage doctor", () => {
     const f = await runDoctor([{ name: "a", sourceRoots: [] }, { name: "e", sourceRoots: [], edgeRuntime: true }], "/repo", probes());
     assert.deepEqual(f.map((x) => x.severity), ["warn", "ok"]);
   });
+  it("reports missing config fields as findings instead of throwing", async () => {
+    const f = await runDoctor([{ name: "a", sourceRoots: [], collectors: [{ type: "node-inspector" }, { type: "jacoco-tcp" }] }], "/repo", probes());
+    assert.deepEqual(f.map((x) => x.severity), ["error", "error"]);
+  });
   it("reports everything ok when reachable", async () => {
     const f = await runDoctor([{ name: "p", sourceRoots: [], collectors: [{ type: "coverage-py", dataDir: "d" }, { type: "browser" }] }], "/repo", probes());
     assert.ok(f.every((x) => x.severity === "ok"));

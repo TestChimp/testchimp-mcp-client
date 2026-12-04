@@ -18,7 +18,7 @@ export interface DoctorProbes {
   inspectorReachable(endpoint: string): Promise<boolean>;
   tcpReachable(endpoint: string): Promise<boolean>;
   dirExists(p: string): boolean;
-  hasCommand(cmd: string): Promise<boolean>;
+  hasCommand(cmd: string, args?: string[]): Promise<boolean>;
 }
 
 export type Severity = "ok" | "warn" | "error";
@@ -39,12 +39,21 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           add(c.name, "browser", "ok", "collected by the Playwright reporter (Chromium only); needs source maps or unbundled sources");
           break;
         case "node-inspector":
+          if (!Array.isArray(k.endpoints) || !k.endpoints.length) {
+            add(c.name, "node-inspector", "error", 'node-inspector needs "endpoints" (e.g. ["127.0.0.1:9229"])');
+            break;
+          }
           for (const e of k.endpoints as string[]) {
             const ok = await probes.inspectorReachable(e);
-            add(c.name, "node-inspector", ok ? "ok" : "error", ok ? `inspector reachable at ${e}` : `no inspector at ${e}: start the server with node --inspect=${e} (bind to 127.0.0.1)`);
+            const dns = !/^(\d{1,3}(\.\d{1,3}){3}|localhost|\[.*\]):/i.test(e);
+          add(c.name, "node-inspector", ok ? "ok" : "error", ok ? `inspector reachable at ${e}` : `no inspector at ${e}: start the server with node --inspect=${e} (bind to 127.0.0.1)${dns ? "; Node rejects inspector requests addressed by a DNS name, use an IP address" : ""}`);
           }
           break;
         case "jacoco-tcp": {
+          if (!k.endpoint || !k.classesDir) {
+            add(c.name, "jacoco-tcp", "error", 'jacoco-tcp needs "endpoint" and "classesDir"');
+            break;
+          }
           const ok = await probes.tcpReachable(k.endpoint);
           add(c.name, "jacoco-tcp", ok ? "ok" : "error", ok ? `JaCoCo agent reachable at ${k.endpoint}` : `no JaCoCo agent at ${k.endpoint}: run the JVM with -javaagent:jacocoagent.jar=output=tcpserver,address=127.0.0.1,port=...`);
           const classes = path.resolve(repoRoot, k.classesDir);
@@ -58,8 +67,8 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           break;
         }
         case "coverage-py": {
-          const has = await probes.hasCommand("coverage");
-          add(c.name, "coverage-py", has ? "ok" : "error", has ? "coverage.py found; run `testchimp coverage collect` after the server stops" : "coverage.py not installed: pip install coverage");
+          const has = await probes.hasCommand("python3", ["-m", "coverage"]);
+          add(c.name, "coverage-py", has ? "ok" : "error", has ? "coverage.py found; run `testchimp coverage collect` after the server stops" : "coverage.py not installed for python3: pip install coverage");
           break;
         }
         default:
@@ -92,9 +101,9 @@ export function realProbes(): DoctorProbes {
       });
     },
     dirExists: (p) => fs.existsSync(p) && fs.statSync(p).isDirectory(),
-    async hasCommand(cmd) {
+    async hasCommand(cmd, args = ["--version"]) {
       const { execFile } = await import("node:child_process");
-      return await new Promise<boolean>((resolve) => execFile(cmd, ["--version"], { timeout: 5000 }, (e) => resolve(!e)));
+      return await new Promise<boolean>((resolve) => execFile(cmd, args.length ? args.concat(args[0] === "-m" ? ["--version"] : []) : ["--version"], { timeout: 5000 }, (e) => resolve(!e)));
     },
   };
 }
