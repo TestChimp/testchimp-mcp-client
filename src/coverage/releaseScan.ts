@@ -65,7 +65,7 @@ function changedBody(f: ScannedChangedFunction): Record<string, unknown> {
     path: clip(f.path),
     language: f.language,
     displaySignature: clip(f.signature),
-    name: clip(f.name),
+    name: clip(f.name, 500),
     unitKind: f.kind,
     startLine: f.startLine,
     endLine: f.endLine,
@@ -85,7 +85,7 @@ function deletedBody(f: ScannedDeletedFunction): Record<string, unknown> {
     componentName: f.componentName,
     path: clip(f.path),
     displaySignature: clip(f.signature),
-    name: clip(f.name),
+    name: clip(f.name, 500),
     unitKind: f.kind,
   };
 }

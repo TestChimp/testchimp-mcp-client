@@ -73,12 +73,13 @@ describe("buildUploadRequests", () => {
   it("maps fields to the proto JSON shape and clips long text", () => {
     const long = "x".repeat(2000);
     const [req] = buildUploadRequests(
-      cs(0, 0, { changed: [fn(1, { signature: long, changeKind: "SIGNATURE_CHANGED", linkedFunctionId: "L", bodyHashPrior: H })] }),
+      cs(0, 0, { changed: [fn(1, { signature: long, name: long, changeKind: "SIGNATURE_CHANGED", linkedFunctionId: "L", bodyHashPrior: H })] }),
       { release: "1.0" },
     );
     const c = (req.changed as Record<string, unknown>[])[0];
     assert.equal(c.changeKind, "CODE_CHANGE_SIGNATURE_CHANGED");
     assert.equal((c.displaySignature as string).length, 1000);
+    assert.equal((c.name as string).length, 500, "the server rejects names over 512 characters");
     assert.equal(c.linkedFunctionId, "L");
     assert.equal(c.bodyHashPrior, H);
     assert.equal("directive" in c, false);
