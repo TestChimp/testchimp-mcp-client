@@ -1,0 +1,30 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { runDoctor, type DoctorProbes } from "./doctor.js";
+
+const probes = (over: Partial<DoctorProbes> = {}): DoctorProbes => ({
+  inspectorReachable: async () => true,
+  tcpReachable: async () => true,
+  dirExists: () => true,
+  hasCommand: async () => true,
+  ...over,
+});
+
+describe("coverage doctor", () => {
+  it("flags unreachable collectors and a missing classes dir as errors", async () => {
+    const f = await runDoctor([
+      { name: "api", sourceRoots: ["a"], collectors: [{ type: "node-inspector", endpoints: ["127.0.0.1:9229"] }] },
+      { name: "jvm", sourceRoots: ["j"], collectors: [{ type: "jacoco-tcp", endpoint: "127.0.0.1:6300", classesDir: "build/classes" }] },
+    ], "/repo", probes({ inspectorReachable: async () => false, tcpReachable: async () => false, dirExists: () => false }));
+    assert.deepEqual(f.map((x) => x.severity), ["error", "error", "error"]);
+    assert.match(f[0].message, /--inspect=127\.0\.0\.1:9229/);
+  });
+  it("warns on components without collectors unless edge runtime", async () => {
+    const f = await runDoctor([{ name: "a", sourceRoots: [] }, { name: "e", sourceRoots: [], edgeRuntime: true }], "/repo", probes());
+    assert.deepEqual(f.map((x) => x.severity), ["warn", "ok"]);
+  });
+  it("reports everything ok when reachable", async () => {
+    const f = await runDoctor([{ name: "p", sourceRoots: [], collectors: [{ type: "coverage-py", dataDir: "d" }, { type: "browser" }] }], "/repo", probes());
+    assert.ok(f.every((x) => x.severity === "ok"));
+  });
+});

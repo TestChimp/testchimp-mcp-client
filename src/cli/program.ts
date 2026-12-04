@@ -7,7 +7,8 @@ import { runTool } from "../core/tools.js";
 import { TOOL_DEFINITIONS } from "../core/tools.js";
 import { resolveGitHeadSha } from "../core/gitSha.js";
 import { runReleaseScan } from "../coverage/releaseScan.js";
-import { commitBefore, scanChangeSet } from "../coverage/scanner.js";
+import { commitBefore, scanChangeSet, loadCoverageConfig } from "../coverage/scanner.js";
+import { realProbes, runDoctor } from "../coverage/doctor.js";
 import { PACKAGE_VERSION } from "../core/version.js";
 import {
   addReleaseLabelOption,
@@ -2083,6 +2084,20 @@ export function buildCliProgram(): Command {
         },
       );
       console.log(opts.json ? JSON.stringify(result, null, 2) : `${result.uploaded ? "Uploaded" : "Scanned (dry run)"}: ${result.changed} changed, ${result.deleted} deleted for ${result.release}`);
+    });
+
+  coverage
+    .command("doctor")
+    .description("Check .testchimp/coverage.json against the running servers and build output (inspector, JaCoCo agent, classes dir, tools)")
+    .option("--config <path>", "coverage config (default .testchimp/coverage.json)")
+    .option("--json", "print findings as JSON")
+    .action(async (opts) => {
+      const { root, config } = await loadCoverageConfig(opts.config);
+      if (!config) throw new Error("No .testchimp/coverage.json found. Run /testchimp setup code-coverage.");
+      const findings = await runDoctor(config.components, root, realProbes());
+      if (opts.json) console.log(JSON.stringify(findings, null, 2));
+      else for (const f of findings) console.log(`${f.severity === "ok" ? "ok   " : f.severity === "warn" ? "warn " : "ERROR"} ${f.component} [${f.collector}] ${f.message}`);
+      if (findings.some((f) => f.severity === "error")) process.exitCode = 1;
     });
 
   addReleaseLabelOption(

@@ -89,3 +89,10 @@ export async function scanChangeSet(input: {
     useDefaultExcludes: config?.useDefaultExcludes ?? true,
   })) as ScannedChangeSet;
 }
+
+/** The repo root and parsed .testchimp/coverage.json (null when absent). */
+export async function loadCoverageConfig(configPath?: string): Promise<{ root: string; config: any | null }> {
+  const mod = await loadScanner();
+  const repo = await mod.GitRepo.open();
+  return { root: repo.root as string, config: mod.loadCodeCoverageConfig(repo.root, configPath) ?? null };
+}
