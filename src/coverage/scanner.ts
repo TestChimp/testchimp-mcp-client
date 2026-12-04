@@ -3,6 +3,9 @@
  * only when a coverage command runs; every other CLI command is unaffected.
  */
 
+import { createRequire } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 import type { ScannedChangeSet } from "./releaseScan.js";
 
 const PACKAGE = "@testchimp/code-coverage";
@@ -11,16 +14,25 @@ export const SCANNER_MISSING_MESSAGE =
   `Code coverage needs ${PACKAGE}. Install it in this project (npm i -D ${PACKAGE}) ` +
   `or run with npx -p @testchimp/cli -p ${PACKAGE} testchimp coverage release-scan ...`;
 
-export async function loadScanner(): Promise<any> {
+/**
+ * Looks next to the CLI first, then in the project the command runs in: under `npx` the CLI lives in npx's cache,
+ * so a scanner installed in the project is never found by a plain import.
+ */
+export async function loadScanner(cwd: string = process.cwd(), name: string = PACKAGE): Promise<any> {
   try {
     // A variable specifier keeps TypeScript from requiring the package at build time.
-    const name: string = PACKAGE;
     return await import(name);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
-    if (code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND") throw new Error(SCANNER_MISSING_MESSAGE);
-    throw e;
+    if (code !== "ERR_MODULE_NOT_FOUND" && code !== "MODULE_NOT_FOUND") throw e;
   }
+  let resolved: string;
+  try {
+    resolved = createRequire(path.join(cwd, "noop.js")).resolve(name);
+  } catch {
+    throw new Error(SCANNER_MISSING_MESSAGE);
+  }
+  return await import(pathToFileURL(resolved).href);
 }
 
 async function mustResolve(mod: any, repo: any, ref: string): Promise<string> {
