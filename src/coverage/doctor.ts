@@ -34,6 +34,9 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
       continue;
     }
     for (const k of collectors) {
+      if (k.type !== "browser" && k.buildSha?.from === "meta") {
+        add(c.name, String(k.type), "error", 'buildSha {"from":"meta"} only works for browser collectors; use "head", "env" or "url" for a server');
+      }
       switch (k.type) {
         case "browser":
           add(c.name, "browser", "ok", "collected by the Playwright reporter (Chromium only); needs source maps or unbundled sources");

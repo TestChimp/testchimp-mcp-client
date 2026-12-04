@@ -27,6 +27,10 @@ describe("coverage doctor", () => {
     const f = await runDoctor([{ name: "a", sourceRoots: [], collectors: [{ type: "node-inspector" }, { type: "jacoco-tcp" }] }], "/repo", probes());
     assert.deepEqual(f.map((x) => x.severity), ["error", "error"]);
   });
+  it("rejects the meta build sha on a server collector", async () => {
+    const f = await runDoctor([{ name: "a", sourceRoots: [], collectors: [{ type: "node-inspector", endpoints: ["127.0.0.1:9229"], buildSha: { from: "meta" } }] }], "/repo", probes());
+    assert.equal(f[0].severity, "error");
+  });
   it("reports everything ok when reachable", async () => {
     const f = await runDoctor([{ name: "p", sourceRoots: [], collectors: [{ type: "coverage-py", dataDir: "d" }, { type: "browser" }] }], "/repo", probes());
     assert.ok(f.every((x) => x.severity === "ok"));
