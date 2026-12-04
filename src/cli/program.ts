@@ -2,6 +2,7 @@ import { Command, InvalidArgumentError, Option } from "commander";
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { DEFAULT_BACKEND, DEFAULT_INGRESS, postIngress, postMcp } from "../core/client.js";
+import { withGrowthPlanMessage } from "../coverage/planGate.js";
 import { deepMerge } from "../core/merge.js";
 import { runTool } from "../core/tools.js";
 import { TOOL_DEFINITIONS } from "../core/tools.js";
@@ -2080,7 +2081,7 @@ export function buildCliProgram(): Command {
           fetchRelease: (r) => runTool("get-release", { version: r }, { postMcp }),
           resolveHead: async () => resolveGitHeadSha(),
           commitBefore,
-          post: postIngress,
+          post: withGrowthPlanMessage(postIngress),
           log: (line) => console.error(line),
         },
       );
@@ -2097,7 +2098,7 @@ export function buildCliProgram(): Command {
       const lib = await loadScanner();
       const results = await runCollect(
         { batchId: opts.batch, configPath: opts.config, python: opts.python },
-        { lib, post: postIngress, log: (l) => console.error(l) },
+        { lib, post: withGrowthPlanMessage(postIngress), log: (l) => console.error(l) },
       );
       for (const r of results) console.log(`${r.component}: ${r.status}${r.functions ? ` (${r.functions} functions)` : ""}`);
       if (results.some((r) => r.status !== "CODE_COLLECTOR_OK")) process.exitCode = 1;
