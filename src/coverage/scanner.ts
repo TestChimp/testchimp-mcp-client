@@ -52,7 +52,16 @@ export async function commitBefore(headSha: string, millis: number): Promise<str
           );
           return;
         }
-        resolve(stdout.trim() || undefined);
+        const sha = stdout.trim();
+        if (sha) return resolve(sha);
+        // Nothing before the date: fine in a full clone, but a shallow clone just lacks the history.
+        execFile("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" }, (e2, out) => {
+          if (!e2 && out.trim() === "true") {
+            reject(new Error("This is a shallow clone, so the prior release's commit cannot be found. Check out with fetch-depth: 0."));
+          } else {
+            resolve(undefined);
+          }
+        });
       },
     );
   });

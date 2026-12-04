@@ -214,6 +214,13 @@ describe("runReleaseScan", () => {
     assert.equal(scans[0].priorSha, "P9");
   });
 
+  it("refuses when the anchor has neither a commit nor a creation time", async () => {
+    const { d } = deps({
+      fetchRelease: async () => window({ changeWindowFirstRelease: false, changeWindowPriorReleaseVersion: "1.0" }),
+    });
+    await assert.rejects(runReleaseScan({ release: "1.1" }, d), /--first-release/);
+  });
+
   it("an explicit --prior-sha still wins over the window", async () => {
     const { d, scans } = deps({ fetchRelease: async () => window({ changeWindowFirstRelease: true }) });
     await runReleaseScan({ release: "1.1", headSha: "H", priorSha: "P" }, d);

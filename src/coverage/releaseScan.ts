@@ -241,6 +241,12 @@ export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanD
     headSha = headSha || fromRelease.headSha;
     if (!input.firstRelease && fromRelease.windowKnown) {
       priorSha = priorSha || fromRelease.priorSha;
+      if (!priorSha && !fromRelease.firstRelease && !fromRelease.priorCreatedMillis) {
+        throw new Error(
+          `Release ${input.release} follows ${fromRelease.priorReleaseVersion ?? "an earlier release"}, which has no ` +
+            "commit and no creation time to date it by. Pass --prior-sha <sha>, or --first-release to count everything.",
+        );
+      }
       if (!priorSha && !fromRelease.firstRelease && fromRelease.priorCreatedMillis) {
         const base = headSha || (await deps.resolveHead());
         if (base) {
@@ -253,6 +259,8 @@ export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanD
           } else {
             deps.log("No commit predates the prior release; counting every function as changed.");
           }
+        } else {
+          throw new Error("Cannot tell which commit the release is: pass --head-sha, or run inside the git repo.");
         }
       }
     } else if (!input.firstRelease) {
