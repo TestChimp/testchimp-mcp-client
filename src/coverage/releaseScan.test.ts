@@ -118,6 +118,7 @@ function deps(over: Partial<ReleaseScanDeps> = {}) {
     },
     fetchRelease: async () => JSON.stringify({ release: { summary: { gitCommitSha: "HEAD1" }, resolvedPriorGitCommitSha: "PRIOR1" } }),
     resolveHead: async () => "LOCALHEAD",
+    commitBefore: async () => undefined,
     post: async (path, body) => {
       posts.push({ path, body });
       return "{}";
@@ -168,6 +169,55 @@ describe("runReleaseScan", () => {
         JSON.stringify({ release: { summary: { gitCommitSha: "H0" }, resolvedPriorReleaseVersion: "1.0" } }),
     });
     await assert.rejects(runReleaseScan({ release: "1.1" }, d), /no git commit recorded/);
+  });
+
+  const window = (w: Record<string, unknown>) =>
+    JSON.stringify({ release: { summary: { gitCommitSha: "H1" }, ...w } });
+
+  it("the first real release counts every function as changed", async () => {
+    const { d, scans } = deps({ fetchRelease: async () => window({ changeWindowFirstRelease: true }) });
+    const r = await runReleaseScan({ release: "1.0" }, d);
+    assert.deepEqual([scans[0].headSha, scans[0].priorSha], ["H1", null]);
+    assert.equal(r.firstRelease, true);
+  });
+
+  it("an anchor without a commit starts the window at the last commit before its creation", async () => {
+    let asked: [string, number] | undefined;
+    const { d, scans } = deps({
+      fetchRelease: async () =>
+        window({ changeWindowFirstRelease: false, changeWindowPriorReleaseVersion: "1.0", changeWindowPriorCreatedMillis: "1700000000000" }),
+      commitBefore: async (h, ms) => ((asked = [h, ms]), "DATED"),
+    });
+    const r = await runReleaseScan({ release: "1.1" }, d);
+    assert.deepEqual(asked, ["H1", 1700000000000]);
+    assert.deepEqual([scans[0].headSha, scans[0].priorSha], ["H1", "DATED"]);
+    assert.equal(r.firstRelease, false);
+  });
+
+  it("an anchor created before any commit means everything changed", async () => {
+    const { d, scans } = deps({
+      fetchRelease: async () =>
+        window({ changeWindowFirstRelease: false, changeWindowPriorReleaseVersion: "1.0", changeWindowPriorCreatedMillis: "5" }),
+    });
+    const r = await runReleaseScan({ release: "1.1" }, d);
+    assert.equal(scans[0].priorSha, null);
+    assert.equal(r.firstRelease, true);
+  });
+
+  it("an anchor with a commit uses it and never asks git for a date", async () => {
+    const { d, scans } = deps({
+      fetchRelease: async () =>
+        window({ changeWindowFirstRelease: false, changeWindowPriorGitCommitSha: "P9", changeWindowPriorCreatedMillis: "5" }),
+      commitBefore: async () => { throw new Error("should not be called"); },
+    });
+    await runReleaseScan({ release: "1.1" }, d);
+    assert.equal(scans[0].priorSha, "P9");
+  });
+
+  it("an explicit --prior-sha still wins over the window", async () => {
+    const { d, scans } = deps({ fetchRelease: async () => window({ changeWindowFirstRelease: true }) });
+    await runReleaseScan({ release: "1.1", headSha: "H", priorSha: "P" }, d);
+    assert.equal(scans[0].priorSha, "P");
   });
 
   it("falls back to the local HEAD with --first-release when the release is unreadable", async () => {

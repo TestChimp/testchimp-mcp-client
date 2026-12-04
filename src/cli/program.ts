@@ -7,7 +7,7 @@ import { runTool } from "../core/tools.js";
 import { TOOL_DEFINITIONS } from "../core/tools.js";
 import { resolveGitHeadSha } from "../core/gitSha.js";
 import { runReleaseScan } from "../coverage/releaseScan.js";
-import { scanChangeSet } from "../coverage/scanner.js";
+import { commitBefore, scanChangeSet } from "../coverage/scanner.js";
 import { PACKAGE_VERSION } from "../core/version.js";
 import {
   addReleaseLabelOption,
@@ -2077,6 +2077,7 @@ export function buildCliProgram(): Command {
           scan: scanChangeSet,
           fetchRelease: (r) => runTool("get-release", { version: r }, { postMcp }),
           resolveHead: async () => resolveGitHeadSha(),
+          commitBefore,
           post: postIngress,
           log: (line) => console.error(line),
         },

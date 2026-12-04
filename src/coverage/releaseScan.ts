@@ -137,6 +137,12 @@ export interface ReleaseShas {
   priorSha?: string;
   /** Set when the release has a prior release, whether or not its commit is known. */
   priorReleaseVersion?: string;
+  /** The server resolved the change window (the implicit "default" release is never an anchor). */
+  windowKnown?: boolean;
+  /** Window says there is no earlier real release: every function counts as changed. */
+  firstRelease?: boolean;
+  /** When the anchor release was created; the window starts here if the anchor has no commit. */
+  priorCreatedMillis?: number;
 }
 
 /**
@@ -159,9 +165,25 @@ export function shasFromReleaseResponse(json: string): ReleaseShas {
     priorSha: typeof prior === "string" && prior.trim() ? prior.trim() : undefined,
   };
   if (typeof priorVersion === "string" && priorVersion.trim()) out.priorReleaseVersion = priorVersion.trim();
+  if (detail && typeof detail.changeWindowFirstRelease === "boolean") {
+    // Newer servers resolve the window themselves; it replaces resolvedPrior*, which can point at "default".
+    out.windowKnown = true;
+    out.firstRelease = detail.changeWindowFirstRelease;
+    const wSha = detail.changeWindowPriorGitCommitSha;
+    const wVersion = detail.changeWindowPriorReleaseVersion;
+    const wCreated = Number(detail.changeWindowPriorCreatedMillis);
+    out.priorSha = typeof wSha === "string" && wSha.trim() ? wSha.trim() : undefined;
+    out.priorReleaseVersion = typeof wVersion === "string" && wVersion.trim() ? wVersion.trim() : undefined;
+    out.priorCreatedMillis = Number.isFinite(wCreated) && wCreated > 0 ? wCreated : undefined;
+  }
   return out;
 }
 
+/**
+ * Window rules, in order: an explicit --first-release or --prior-sha wins. Otherwise the release says: no earlier
+ * real release means every function is changed; an anchor with a commit starts the window there; an anchor without
+ * a commit starts it at the newest commit made before the anchor was created (none: everything is changed).
+ */
 export interface ReleaseScanInput {
   release: string;
   headSha?: string;
@@ -182,6 +204,8 @@ export interface ReleaseScanDeps {
   }) => Promise<ScannedChangeSet>;
   fetchRelease: (release: string) => Promise<string>;
   resolveHead: () => Promise<string | undefined>;
+  /** The newest commit reachable from {@code headSha} made at or before {@code millis}; undefined if none. */
+  commitBefore: (headSha: string, millis: number) => Promise<string | undefined>;
   post: (path: string, body: unknown) => Promise<string>;
   log: (line: string) => void;
 }
@@ -215,7 +239,23 @@ export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanD
       }
     }
     headSha = headSha || fromRelease.headSha;
-    if (!input.firstRelease) {
+    if (!input.firstRelease && fromRelease.windowKnown) {
+      priorSha = priorSha || fromRelease.priorSha;
+      if (!priorSha && !fromRelease.firstRelease && fromRelease.priorCreatedMillis) {
+        const base = headSha || (await deps.resolveHead());
+        if (base) {
+          priorSha = await deps.commitBefore(base, fromRelease.priorCreatedMillis);
+          if (priorSha) {
+            deps.log(
+              `Prior release ${fromRelease.priorReleaseVersion ?? ""} has no commit recorded; using ` +
+                `${priorSha.slice(0, 8)}, the last commit before it was created.`,
+            );
+          } else {
+            deps.log("No commit predates the prior release; counting every function as changed.");
+          }
+        }
+      }
+    } else if (!input.firstRelease) {
       priorSha = priorSha || fromRelease.priorSha;
       if (!priorSha && fromRelease.priorReleaseVersion) {
         throw new Error(

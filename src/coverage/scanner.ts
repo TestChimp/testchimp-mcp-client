@@ -34,6 +34,30 @@ async function mustResolve(mod: any, repo: any, ref: string): Promise<string> {
   throw new Error(`Cannot resolve ${ref} to a commit in this repo. In CI, check out with fetch-depth: 0.`);
 }
 
+/** `git rev-list -1 --before=<time> <head>`: where the repo stood when a release without a commit was created. */
+export async function commitBefore(headSha: string, millis: number): Promise<string | undefined> {
+  const { execFile } = await import("node:child_process");
+  return await new Promise((resolve, reject) => {
+    execFile(
+      "git",
+      ["rev-list", "-1", `--before=${new Date(millis).toISOString()}`, headSha],
+      { encoding: "utf8" },
+      (err, stdout) => {
+        if (err) {
+          reject(
+            new Error(
+              `Cannot find the commit at the prior release's creation time (${err.message.split("\n")[0]}). ` +
+                "In CI, check out with fetch-depth: 0.",
+            ),
+          );
+          return;
+        }
+        resolve(stdout.trim() || undefined);
+      },
+    );
+  });
+}
+
 export async function scanChangeSet(input: {
   headSha: string;
   priorSha: string | null;
