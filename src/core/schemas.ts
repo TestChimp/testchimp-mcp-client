@@ -1742,3 +1742,34 @@ export const setStoryFeatureFlagRelevanceInput = z
   .refine((v) => v.storyOrdinalId != null || v.storyId != null, {
     message: "storyOrdinalId or storyId is required",
   });
+
+export const codeCoverageStateSchema = z.enum([
+  "UNMEASURED",
+  "COVERED",
+  "PARTIAL",
+  "CHANGED_AFTER_LAST_TEST",
+  "NOT_EXECUTED",
+  "NOT_REACHED",
+  "NOT_INSTRUMENTED",
+]);
+
+export const getReleaseCodeCoverageInput = z.object({
+  /** Release catalog version / label. */
+  release: z.string().min(1),
+  /** Only functions in these states (default: all). Accepts COVERED or CODE_COVERAGE_COVERED. */
+  states: z
+    .array(
+      z
+        .string()
+        .min(1)
+        .transform((v) => v.trim().toUpperCase().replace(/^CODE_COVERAGE_/, ""))
+        .pipe(codeCoverageStateSchema),
+    )
+    .optional(),
+  componentName: z.string().min(1).optional(),
+  /** Repo-relative path prefix, e.g. "apps/web/src/checkout". */
+  pathPrefix: z.string().min(1).optional(),
+  limit: z.coerce.number().int().positive().max(1000).optional(),
+  pageToken: z.string().min(1).optional(),
+  includeDeleted: z.boolean().optional(),
+});

@@ -1,0 +1,257 @@
+/**
+ * `testchimp coverage release-scan`: compute which functions changed in a release (client side, from git
+ * objects) and upload that change set. The server stores hashes, signatures, paths and line numbers only.
+ *
+ * The scanner lives in `@testchimp/code-coverage`, loaded lazily so the rest of the CLI works without it.
+ */
+
+import { randomUUID } from "node:crypto";
+
+/** Structural copy of the scanner's ChangeSet, so this module compiles and tests without the package. */
+export interface ScannedChangedFunction {
+  functionId: string;
+  bodyHashHead: string;
+  bodyHashPrior: string | null;
+  changeKind: "NEW" | "MODIFIED" | "MOVED" | "SIGNATURE_CHANGED";
+  linkedFunctionId: string | null;
+  componentName: string;
+  packageName: string | null;
+  path: string;
+  language: string;
+  signature: string;
+  name: string;
+  kind: string;
+  startLine: number;
+  endLine: number;
+  executableLineCount: number;
+  directive: string | null;
+  edgeRuntime: boolean;
+}
+
+export interface ScannedDeletedFunction {
+  functionId: string;
+  componentName: string;
+  path: string;
+  signature: string;
+  name: string;
+  kind: string;
+}
+
+export interface ScannedChangeSet {
+  scannerVersion: string;
+  headSha: string;
+  priorSha: string | null;
+  firstRelease: boolean;
+  changed: ScannedChangedFunction[];
+  deleted: ScannedDeletedFunction[];
+}
+
+/** Server cap is 2000 functions per request; stay under so a deleted-heavy chunk never trips it. */
+export const MAX_FUNCTIONS_PER_REQUEST = 1500;
+/** Server cap is 1024 characters for signatures and paths. */
+export const MAX_TEXT_LENGTH = 1000;
+export const INGEST_PATH = "/api/ingest_release_code_change_set";
+
+function clip(value: string, max = MAX_TEXT_LENGTH): string {
+  return value.length <= max ? value : value.slice(0, max);
+}
+
+function changedBody(f: ScannedChangedFunction): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    functionId: f.functionId,
+    bodyHashHead: f.bodyHashHead,
+    changeKind: `CODE_CHANGE_${f.changeKind}`,
+    componentName: f.componentName,
+    path: clip(f.path),
+    language: f.language,
+    displaySignature: clip(f.signature),
+    name: clip(f.name),
+    unitKind: f.kind,
+    startLine: f.startLine,
+    endLine: f.endLine,
+    executableLineCount: f.executableLineCount,
+  };
+  if (f.bodyHashPrior) body.bodyHashPrior = f.bodyHashPrior;
+  if (f.linkedFunctionId) body.linkedFunctionId = f.linkedFunctionId;
+  if (f.packageName) body.packageName = clip(f.packageName, 500);
+  if (f.directive) body.directive = f.directive;
+  if (f.edgeRuntime) body.edgeRuntime = true;
+  return body;
+}
+
+function deletedBody(f: ScannedDeletedFunction): Record<string, unknown> {
+  return {
+    functionId: f.functionId,
+    componentName: f.componentName,
+    path: clip(f.path),
+    displaySignature: clip(f.signature),
+    name: clip(f.name),
+    unitKind: f.kind,
+  };
+}
+
+export interface UploadPlanOptions {
+  release: string;
+  uploadId?: string;
+  maxPerRequest?: number;
+}
+
+/**
+ * Splits a change set into ingest requests that share one upload id. An empty change set still yields one
+ * request, because the server needs it to record "this release changed nothing".
+ */
+export function buildUploadRequests(cs: ScannedChangeSet, opts: UploadPlanOptions): Record<string, unknown>[] {
+  const max = Math.max(1, opts.maxPerRequest ?? MAX_FUNCTIONS_PER_REQUEST);
+  const uploadId = opts.uploadId ?? randomUUID();
+  type Item = { c: ScannedChangedFunction } | { d: ScannedDeletedFunction };
+  const items: Item[] = [...cs.changed.map((c): Item => ({ c })), ...cs.deleted.map((d): Item => ({ d }))];
+  const chunkCount = Math.max(1, Math.ceil(items.length / max));
+  const requests: Record<string, unknown>[] = [];
+  for (let i = 0; i < chunkCount; i++) {
+    const slice = items.slice(i * max, (i + 1) * max);
+    const changed: Record<string, unknown>[] = [];
+    const deleted: Record<string, unknown>[] = [];
+    for (const it of slice) {
+      if ("c" in it) changed.push(changedBody(it.c));
+      else deleted.push(deletedBody(it.d));
+    }
+    const req: Record<string, unknown> = {
+      releaseVersion: opts.release,
+      headSha: cs.headSha,
+      scannerVersion: cs.scannerVersion,
+      firstRelease: cs.firstRelease,
+      uploadId,
+      chunkIndex: i,
+      chunkCount,
+      changed,
+      deleted,
+    };
+    if (cs.priorSha) req.priorSha = cs.priorSha;
+    requests.push(req);
+  }
+  return requests;
+}
+
+export interface ReleaseShas {
+  headSha?: string;
+  priorSha?: string;
+  /** Set when the release has a prior release, whether or not its commit is known. */
+  priorReleaseVersion?: string;
+}
+
+/**
+ * Pulls head and prior commit from a `get-release` response (project keys). Restricted CI keys cannot call
+ * get-release, so CI passes `--head-sha` / `--prior-sha` instead.
+ */
+export function shasFromReleaseResponse(json: string): ReleaseShas {
+  let data: any;
+  try {
+    data = JSON.parse(json);
+  } catch {
+    return {};
+  }
+  const detail = data?.release ?? data;
+  const head = detail?.summary?.gitCommitSha ?? detail?.gitCommitSha;
+  const prior = detail?.resolvedPriorGitCommitSha;
+  const priorVersion = detail?.resolvedPriorReleaseVersion;
+  const out: ReleaseShas = {
+    headSha: typeof head === "string" && head.trim() ? head.trim() : undefined,
+    priorSha: typeof prior === "string" && prior.trim() ? prior.trim() : undefined,
+  };
+  if (typeof priorVersion === "string" && priorVersion.trim()) out.priorReleaseVersion = priorVersion.trim();
+  return out;
+}
+
+export interface ReleaseScanInput {
+  release: string;
+  headSha?: string;
+  priorSha?: string;
+  /** Treat the release as having no prior: every function at head counts as changed. */
+  firstRelease?: boolean;
+  configPath?: string;
+  noCache?: boolean;
+  dryRun?: boolean;
+}
+
+export interface ReleaseScanDeps {
+  scan: (input: {
+    headSha: string;
+    priorSha: string | null;
+    configPath?: string;
+    noCache?: boolean;
+  }) => Promise<ScannedChangeSet>;
+  fetchRelease: (release: string) => Promise<string>;
+  resolveHead: () => Promise<string | undefined>;
+  post: (path: string, body: unknown) => Promise<string>;
+  log: (line: string) => void;
+}
+
+export interface ReleaseScanResult {
+  release: string;
+  headSha: string;
+  priorSha: string | null;
+  firstRelease: boolean;
+  changed: number;
+  deleted: number;
+  requests: number;
+  uploaded: boolean;
+  uploadId: string;
+}
+
+export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanDeps): Promise<ReleaseScanResult> {
+  let headSha = input.headSha?.trim() || undefined;
+  let priorSha = input.firstRelease ? undefined : input.priorSha?.trim() || undefined;
+  if (!headSha || (!priorSha && !input.firstRelease)) {
+    let fromRelease: ReleaseShas = {};
+    try {
+      fromRelease = shasFromReleaseResponse(await deps.fetchRelease(input.release));
+    } catch (e) {
+      // Guessing "first release" here would flag every function as changed, so refuse instead.
+      if (!input.firstRelease) {
+        throw new Error(
+          `Could not read release ${input.release} (${(e as Error).message}). ` +
+            "Restricted CI keys cannot read releases: pass --head-sha and --prior-sha (or --first-release).",
+        );
+      }
+    }
+    headSha = headSha || fromRelease.headSha;
+    if (!input.firstRelease) {
+      priorSha = priorSha || fromRelease.priorSha;
+      if (!priorSha && fromRelease.priorReleaseVersion) {
+        throw new Error(
+          `Release ${input.release} follows ${fromRelease.priorReleaseVersion}, which has no git commit recorded. ` +
+            "Pass --prior-sha <sha>, or set the prior release's git commit.",
+        );
+      }
+    }
+  }
+  headSha = headSha || (await deps.resolveHead());
+  if (!headSha) {
+    throw new Error("Cannot tell which commit the release is: pass --head-sha, or run inside the git repo.");
+  }
+  const firstRelease = !priorSha;
+  const cs = await deps.scan({ headSha, priorSha: priorSha ?? null, configPath: input.configPath, noCache: input.noCache });
+  const uploadId = randomUUID();
+  const requests = buildUploadRequests(cs, { release: input.release, uploadId });
+  deps.log(
+    `${firstRelease ? "First release" : `${priorSha!.slice(0, 8)}..${headSha.slice(0, 8)}`}: ` +
+      `${cs.changed.length} changed, ${cs.deleted.length} deleted function(s), ${requests.length} request(s).`,
+  );
+  if (!input.dryRun) {
+    for (const [i, body] of requests.entries()) {
+      deps.log(`Uploading chunk ${i + 1}/${requests.length}`);
+      await deps.post(INGEST_PATH, body);
+    }
+  }
+  return {
+    release: input.release,
+    headSha,
+    priorSha: priorSha ?? null,
+    firstRelease,
+    changed: cs.changed.length,
+    deleted: cs.deleted.length,
+    requests: requests.length,
+    uploaded: !input.dryRun,
+    uploadId,
+  };
+}

@@ -197,6 +197,18 @@ describe("CLI story id and number flags", () => {
     }
   });
 
+  it("registers the coverage commands", () => {
+    const program = buildCliProgram();
+    const coverage = releaseCommand(program, "coverage");
+    const scan = coverage.commands.find((c) => c.name() === "release-scan");
+    assert.ok(scan, "missing coverage release-scan");
+    const flags = scan.options.map((o) => o.flags);
+    for (const f of ["--release <label>", "--head-sha <sha>", "--prior-sha <sha>", "--first-release", "--dry-run"]) {
+      assert.ok(flags.includes(f), `release-scan missing ${f}`);
+    }
+    assert.ok(optionFlags(program, "get-release-code-coverage").includes("--states <csv>"));
+  });
+
   it("errors on a bad --story-ordinal-ids instead of dropping it", async () => {
     for (const command of ["get-pathway-coverage", "get-feature-flag-coverage"]) {
       const program = buildCliProgram();

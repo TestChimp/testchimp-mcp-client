@@ -6,6 +6,8 @@ import { deepMerge } from "../core/merge.js";
 import { runTool } from "../core/tools.js";
 import { TOOL_DEFINITIONS } from "../core/tools.js";
 import { resolveGitHeadSha } from "../core/gitSha.js";
+import { runReleaseScan } from "../coverage/releaseScan.js";
+import { scanChangeSet } from "../coverage/scanner.js";
 import { PACKAGE_VERSION } from "../core/version.js";
 import {
   addReleaseLabelOption,
@@ -2010,6 +2012,76 @@ export function buildCliProgram(): Command {
       console.log(
         await runTool("get-pathway-coverage-setup-status", mergeBodies({}, opts.jsonInput), { postMcp }),
       );
+    });
+
+  addReleaseLabelOption(
+    program
+      .command("get-release-code-coverage")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-release-code-coverage")!.description)
+      .addOption(jsonInputOption()),
+  )
+    .option("--states <csv>", "only these states, e.g. NOT_EXECUTED,CHANGED_AFTER_LAST_TEST")
+    .option("--component <name>", "only this component")
+    .option("--path-prefix <path>", "repo-relative path prefix")
+    .option("--limit <n>", "page size (default 200, max 1000)", wholeNumberFlag)
+    .option("--page-token <token>", "page token from a previous response")
+    .option("--include-deleted", "also list functions deleted since the prior release")
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      const release = cliReleaseLabel(opts);
+      if (release) body.release = release;
+      if (opts.states) body.states = String(opts.states).split(",").map((x: string) => x.trim().toUpperCase()).filter(Boolean);
+      if (opts.component) body.componentName = String(opts.component).trim();
+      if (opts.pathPrefix) body.pathPrefix = String(opts.pathPrefix).trim();
+      if (opts.limit != null) body.limit = opts.limit;
+      if (opts.pageToken) body.pageToken = String(opts.pageToken).trim();
+      if (opts.includeDeleted) body.includeDeleted = true;
+      console.log(await runTool("get-release-code-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
+    });
+
+  const coverage = program
+    .command("coverage")
+    .description("Code change coverage: which functions changed in a release and whether E2E tests ran them");
+  addReleaseLabelOption(
+    coverage
+      .command("release-scan")
+      .description(
+        "Find the functions that changed between the prior release's commit and this release's commit (read from git " +
+          "objects, nothing leaves your machine but hashes, signatures, paths and line numbers) and upload them. " +
+          "Reads .testchimp/coverage.json for components (whole repo if absent). Needs @testchimp/code-coverage. " +
+          "With a project key the commits come from the release; with a restricted CI key pass --head-sha and --prior-sha.",
+      ),
+    "Release version / label to attach the change set to (required)",
+  )
+    .option("--head-sha <sha>", "release head commit (default: the release's git commit)")
+    .option("--prior-sha <sha>", "prior release commit (default: the prior release's git commit)")
+    .option("--first-release", "treat every function at head as changed (no prior release)")
+    .option("--config <path>", "coverage config (default .testchimp/coverage.json)")
+    .option("--no-cache", "do not use ~/.testchimp/cache/code-inventory")
+    .option("--dry-run", "scan and report; upload nothing")
+    .option("--json", "print the result as JSON")
+    .action(async (opts) => {
+      const release = cliReleaseLabel(opts);
+      if (!release) throw new Error("--release <label> is required");
+      const result = await runReleaseScan(
+        {
+          release,
+          headSha: opts.headSha,
+          priorSha: opts.priorSha,
+          firstRelease: Boolean(opts.firstRelease),
+          configPath: opts.config,
+          noCache: opts.cache === false,
+          dryRun: Boolean(opts.dryRun),
+        },
+        {
+          scan: scanChangeSet,
+          fetchRelease: (r) => runTool("get-release", { version: r }, { postMcp }),
+          resolveHead: async () => resolveGitHeadSha(),
+          post: postIngress,
+          log: (line) => console.error(line),
+        },
+      );
+      console.log(opts.json ? JSON.stringify(result, null, 2) : `${result.uploaded ? "Uploaded" : "Scanned (dry run)"}: ${result.changed} changed, ${result.deleted} deleted for ${result.release}`);
     });
 
   addReleaseLabelOption(

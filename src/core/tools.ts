@@ -1656,6 +1656,31 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    kebab: "get-release-code-coverage",
+    description:
+      "Code change coverage for a release (read-only): which functions changed since the prior release and whether " +
+      "E2E tests executed them. Functions are grouped by componentName, then path; each has functionId, displaySignature, " +
+      "path, startLine/endLine, changeKind (CODE_CHANGE_NEW|MODIFIED|MOVED|SIGNATURE_CHANGED) and state " +
+      "(UNMEASURED = no coverage batch yet, COVERED, PARTIAL, CHANGED_AFTER_LAST_TEST, NOT_EXECUTED, NOT_REACHED, " +
+      "NOT_INSTRUMENTED). Response has changeSetStatus (CODE_CHANGE_SET_MISSING | UPLOADING | AVAILABLE), headSha, priorSha, " +
+      "summary by state and component, totalMatching and nextPageToken. Filter with states, componentName, pathPrefix; " +
+      "page with limit (default 200, max 1000) and pageToken; includeDeleted adds removed functions. When " +
+      "changeSetStatus is MISSING, run the returned releaseScanCommand (`testchimp coverage release-scan --release <v>`) " +
+      "in the repo, then call again.",
+    inputSchema: S.getReleaseCodeCoverageInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.getReleaseCodeCoverageInput>;
+      const body: Record<string, unknown> = { release: a.release.trim() };
+      if (a.states?.length) body.states = a.states.map((s) => mcpEnum("CODE_COVERAGE_", s));
+      if (a.componentName?.trim()) body.componentName = a.componentName.trim();
+      if (a.pathPrefix?.trim()) body.pathPrefix = a.pathPrefix.trim();
+      if (a.limit != null) body.limit = a.limit;
+      if (a.pageToken?.trim()) body.pageToken = a.pageToken.trim();
+      if (a.includeDeleted != null) body.includeDeleted = a.includeDeleted;
+      return postMcp("/api/mcp/get_release_code_coverage", body);
+    },
+  },
+  {
     kebab: "get-pathway-coverage",
     description:
       "Pathway coverage (read-only): which request paths production traffic takes through your services that no test " +
