@@ -146,7 +146,9 @@ export function realProbes(): DoctorProbes {
       let lib: any;
       try {
         // Same package the reporter uses; optional so doctor still works without it installed.
-        lib = await import("@testchimp/code-coverage");
+        // Held in a variable so the compiler does not require the optional package to be installed.
+        const optionalPackage = "@testchimp/code-coverage";
+        lib = await import(optionalPackage);
       } catch {
         return {
           status: "skip",
