@@ -1660,12 +1660,13 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       "Code coverage for a release (read-only): which functions are in scope and whether E2E tests executed them. " +
       "Omit release to use the latest non-archived catalog release (resolvedLatestRelease=true). coverageScope defaults " +
-      "to CHANGED (delta since prior release); ALL is the full inventory at head (requires a prior release-scan " +
-      "--scope all). Optional functionId adds drill-down (missedRelLines, batches, tests, functionFound). Functions " +
+      "to CHANGED (functions that changed in this release); ALL also lists the unchanged functions (state UNCHANGED) " +
+      "from the project's full inventory, which needs one release-scan --scope all first. Optional functionId adds drill-down (missedRelLines, batches, tests, functionFound). Functions " +
       "are grouped by componentName, then path; each has functionId, displaySignature, path, startLine/endLine, " +
       "changeKind (CODE_CHANGE_NEW|MODIFIED|MOVED|SIGNATURE_CHANGED) and state (UNMEASURED = no coverage batch yet, " +
       "COVERED, PARTIAL, CHANGED_AFTER_LAST_TEST, NOT_EXECUTED, NOT_REACHED, NOT_INSTRUMENTED). Response has " +
-      "changeSetStatus (CODE_CHANGE_SET_MISSING | UPLOADING | AVAILABLE), coverageScope, headSha, priorSha, summary " +
+      "changeSetStatus (CODE_CHANGE_SET_MISSING | UPLOADING | AVAILABLE | NEEDS_BASELINE | GAP; NEEDS_BASELINE and GAP " +
+      "come with changeSetMessage: run release-scan --scope all once to fix), coverageScope, headSha, priorSha, summary " +
       "by state and component, totalMatching and nextPageToken. Filter with states, componentName, pathPrefix; page " +
       "with limit (default 200, max 1000) and pageToken; includeDeleted adds removed functions. When changeSetStatus " +
       "is MISSING, run the returned releaseScanCommand in the repo, then call again.",

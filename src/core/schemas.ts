@@ -1751,6 +1751,7 @@ export const codeCoverageStateSchema = z.enum([
   "NOT_EXECUTED",
   "NOT_REACHED",
   "NOT_INSTRUMENTED",
+  "UNCHANGED",
 ]);
 
 const codeCoverageStatesField = z

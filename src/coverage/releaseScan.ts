@@ -306,6 +306,12 @@ export async function runReleaseScan(input: ReleaseScanInput, deps: ReleaseScanD
       deps.log(`Uploading chunk ${i + 1}/${requests.length}`);
       await deps.post(INGEST_PATH, body);
     }
+    if (scope === "changed") {
+      deps.log(
+        "Releases chain: this delta only applies when it starts at the commit the previous scanned release ended at. " +
+          "If the release page reports 'needs baseline' or 'gap', run once with --scope all.",
+      );
+    }
   }
   return {
     release: input.release,
