@@ -4,6 +4,7 @@
  * Probes are injected so the checks are testable without servers.
  */
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 
 export interface DoctorComponent {
@@ -13,12 +14,27 @@ export interface DoctorComponent {
   edgeRuntime?: boolean;
 }
 
+export type JacocoMatchResult =
+  | { status: "ok" }
+  | { status: "stale"; message: string }
+  | { status: "error"; message: string }
+  | { status: "skip"; message: string };
+
 export interface DoctorProbes {
   /** Resolves true when `GET http://<endpoint>/json/version` answers. */
   inspectorReachable(endpoint: string): Promise<boolean>;
   tcpReachable(endpoint: string): Promise<boolean>;
   dirExists(p: string): boolean;
   hasCommand(cmd: string, args?: string[]): Promise<boolean>;
+  /**
+   * Optional: dump JaCoCo (no reset) and report against classesDir. Catches Docker/image vs host
+   * `build/classes` skew that mere "dir exists" misses. Skip when the scanner/CLI jar is unavailable.
+   */
+  jacocoClassesMatch?(
+    endpoint: string,
+    classesDir: string,
+    sourceRoots: string[],
+  ): Promise<JacocoMatchResult>;
 }
 
 export type Severity = "ok" | "warn" | "error";
@@ -62,6 +78,24 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           const classes = path.resolve(repoRoot, k.classesDir);
           const has = probes.dirExists(classes);
           add(c.name, "jacoco-tcp", has ? "ok" : "error", has ? `classesDir ${k.classesDir} exists` : `classesDir ${k.classesDir} not found: build the project first`);
+          if (ok && has && probes.jacocoClassesMatch) {
+            const roots = (c.sourceRoots ?? []).map((r) => path.resolve(repoRoot, r));
+            const match = await probes.jacocoClassesMatch(k.endpoint, classes, roots);
+            if (match.status === "stale") {
+              add(
+                c.name,
+                "jacoco-tcp",
+                "error",
+                `${match.message}. classesDir must be the bytecode the agent instrumented (for Docker SUTs: extract classes from the running image / mount the image build output; host build/classes alone is often stale).`,
+              );
+            } else if (match.status === "error") {
+              add(c.name, "jacoco-tcp", "error", match.message);
+            } else if (match.status === "ok") {
+              add(c.name, "jacoco-tcp", "ok", `classesDir matches the running agent at ${k.endpoint}`);
+            } else if (match.status === "skip") {
+              add(c.name, "jacoco-tcp", "warn", match.message);
+            }
+          }
           break;
         }
         case "dotnet-coverage": {
@@ -107,6 +141,48 @@ export function realProbes(): DoctorProbes {
     async hasCommand(cmd, args = ["--version"]) {
       const { execFile } = await import("node:child_process");
       return await new Promise<boolean>((resolve) => execFile(cmd, args.length ? args.concat(args[0] === "-m" ? ["--version"] : []) : ["--version"], { timeout: 5000 }, (e) => resolve(!e)));
+    },
+    async jacocoClassesMatch(endpoint, classesDir, sourceRoots) {
+      let lib: any;
+      try {
+        // Same package the reporter uses; optional so doctor still works without it installed.
+        lib = await import("@testchimp/code-coverage");
+      } catch {
+        return {
+          status: "skip",
+          message: "install @testchimp/code-coverage to verify classesDir matches the running JaCoCo agent",
+        };
+      }
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tc-jacoco-doctor-"));
+      try {
+        const jar =
+          typeof lib.ensureJacocoCli === "function"
+            ? await lib.ensureJacocoCli()
+            : typeof lib.ensureTool === "function"
+              ? await lib.ensureJacocoCli()
+              : null;
+        if (!jar || typeof lib.jacocoDump !== "function" || typeof lib.jacocoReportXml !== "function") {
+          return { status: "skip", message: "@testchimp/code-coverage lacks jacocoDump/report helpers" };
+        }
+        const execFile = path.join(tmp, "jacoco.exec");
+        const xmlOut = path.join(tmp, "jacoco.xml");
+        // Do not reset counters: doctor must not wipe an in-flight suite batch.
+        await lib.jacocoDump(jar, endpoint, execFile, { reset: false });
+        await lib.jacocoReportXml(jar, execFile, [classesDir], sourceRoots.length ? sourceRoots : [classesDir], xmlOut);
+        return { status: "ok" };
+      } catch (e) {
+        const msg = (e as Error).message || String(e);
+        if ((e as Error)?.constructor?.name === "StaleClassesError" || /stale classesDir|do not match/i.test(msg)) {
+          return { status: "stale", message: msg };
+        }
+        return { status: "error", message: msg };
+      } finally {
+        try {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        } catch {
+          /* ignore */
+        }
+      }
     },
   };
 }
