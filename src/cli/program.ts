@@ -1370,6 +1370,44 @@ export function buildCliProgram(): Command {
 
   addReleaseLabelOption(
     program
+      .command("upsert-release-note")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "upsert-release-note")!.description)
+      .addOption(jsonInputOption()),
+    "Release version / label (must already exist). --release-version is an alias.",
+  )
+    .option("--content <markdown>", "full release notes markdown")
+    .option("--content-file <path>", "read release notes markdown from a local file")
+    .action(async (opts) => {
+      let content = opts.content as string | undefined;
+      if (opts.contentFile) content = await readFile(String(opts.contentFile), "utf8");
+      const body: Record<string, unknown> = { ...cliReleaseVersionField(opts) };
+      if (content !== undefined) body.content = content;
+      const merged = mergeBodies(body, opts.jsonInput) as Record<string, unknown>;
+      if (!merged.version || String(merged.version).trim() === "") {
+        throw new Error("version is required (--release or --json-input)");
+      }
+      if (merged.content === undefined || merged.content === null || merged.content === "") {
+        throw new Error("Provide --content or --content-file (or full body via --json-input)");
+      }
+      console.log(await runTool("upsert-release-note", merged, { postMcp }));
+    });
+
+  addReleaseLabelOption(
+    program
+      .command("get-release-note")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-release-note")!.description)
+      .addOption(jsonInputOption()),
+    "Release version / label. --release-version is an alias.",
+  ).action(async (opts) => {
+    const merged = mergeBodies({ ...cliReleaseVersionField(opts) }, opts.jsonInput) as Record<string, unknown>;
+    if (!merged.version || String(merged.version).trim() === "") {
+      throw new Error("version is required (--release or --json-input)");
+    }
+    console.log(await runTool("get-release-note", merged, { postMcp }));
+  });
+
+  addReleaseLabelOption(
+    program
       .command("create-security-scan")
       .description(TOOL_DEFINITIONS.find((t) => t.kebab === "create-security-scan")!.description)
       .addOption(jsonInputOption()),

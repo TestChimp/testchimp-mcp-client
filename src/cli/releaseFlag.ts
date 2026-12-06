@@ -12,6 +12,8 @@ export const RELEASE_LABEL_COMMANDS = new Set([
   "get-release",
   "get-release-details",
   "upsert-release",
+  "get-release-note",
+  "upsert-release-note",
   "create-security-scan",
   "manage-test-run",
   "get-requirement-coverage",

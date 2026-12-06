@@ -419,6 +419,18 @@ export const upsertReleaseInput = z.object({
   focusAreas: z.array(releaseFocusAreaSchema).optional(),
 });
 
+export const upsertReleaseNoteInput = z.object({
+  /** Release catalog label. The release must already exist. */
+  version: z.string().min(1),
+  /** Full markdown body for plans/knowledge/release-notes/<label>.release.md. */
+  content: z.string().min(1),
+});
+
+export const getReleaseNoteInput = z.object({
+  /** Release catalog label. */
+  version: z.string().min(1),
+});
+
 export const createSecurityScanInput = z
   .object({
     version: z.string().min(1),

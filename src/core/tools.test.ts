@@ -245,8 +245,8 @@ describe("MCP API 2.0 consolidations", () => {
   }
 
   it("registers 100 MCP 2.0 tools", () => {
-    assert.equal(TOOL_DEFINITIONS.length, 100);
-    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 100);
+    assert.equal(TOOL_DEFINITIONS.length, 102);
+    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 102);
   });
 
   it("advertises extended get-org-capabilities fields", () => {
@@ -888,6 +888,23 @@ describe("MCP API 2.0 consolidations", () => {
         body: { includeTags: ["smoke"], maxTests: 5 },
       },
     );
+  });
+
+  it("maps upsert-release-note and get-release-note to the release note endpoints", async () => {
+    assert.deepEqual(
+      (await capture("upsert-release-note", { version: " 1.2.0 ", content: "# Notes" })).request,
+      {
+        path: "/api/mcp/upsert_release_note",
+        body: { version: "1.2.0", content: "# Notes" },
+      },
+    );
+    assert.deepEqual((await capture("get-release-note", { version: "1.2.0" })).request, {
+      path: "/api/mcp/get_release_note",
+      body: { version: "1.2.0" },
+    });
+    assert.equal(annotationsForTool("get-release-note").readOnlyHint, true);
+    assert.equal(annotationsForTool("upsert-release-note").readOnlyHint, false);
+    assert.equal(annotationsForTool("upsert-release-note").idempotentHint, true);
   });
 
   it("maps get-release detail vs list filters", async () => {

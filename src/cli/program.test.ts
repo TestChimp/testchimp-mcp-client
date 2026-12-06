@@ -59,7 +59,14 @@ describe("CLI release version flags", () => {
 
   it("does not register --version as a release-label option", () => {
     const program = buildCliProgram();
-    for (const name of ["get-release", "upsert-release", "manage-test-run", "get-release-details"]) {
+    for (const name of [
+      "get-release",
+      "upsert-release",
+      "get-release-note",
+      "upsert-release-note",
+      "manage-test-run",
+      "get-release-details",
+    ]) {
       const flags = optionFlags(program, name);
       assert.ok(flags.some((f) => f.includes("--release <")), name);
       assert.ok(flags.some((f) => f.includes("--release-version")), name);
@@ -76,6 +83,8 @@ describe("CLI release version flags", () => {
       ["get-release", "--release-version"],
       ["get-release-details", "--release"],
       ["upsert-release", "--release"],
+      ["upsert-release-note", "--release"],
+      ["get-release-note", "--release-version"],
       ["manage-test-run", "--release-version"],
     ] as const) {
       const program = buildCliProgram();
@@ -90,7 +99,13 @@ describe("CLI release version flags", () => {
         /stop-before-api/,
       );
       assert.equal(cliReleaseLabel(captured ?? {}), "1.2.0", `${command} ${flag}`);
-      if (command === "upsert-release" || command === "get-release" || command === "get-release-details") {
+      if (
+        command === "upsert-release" ||
+        command === "get-release" ||
+        command === "get-release-details" ||
+        command === "upsert-release-note" ||
+        command === "get-release-note"
+      ) {
         assert.deepEqual(cliReleaseVersionField(captured ?? {}), { version: "1.2.0" }, `${command} MCP version`);
       }
     }

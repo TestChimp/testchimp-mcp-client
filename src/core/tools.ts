@@ -1039,6 +1039,34 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    kebab: "upsert-release-note",
+    description:
+      "Create or replace the release notes markdown for an existing release. version (release label) and " +
+      "content (full markdown) are required. The platform stores it as the knowledge file " +
+      "knowledge/release-notes/<label>.release.md and links it on the release, so the Release Notes tab " +
+      "shows it without git. Also write the same content to plans/knowledge/release-notes/<label>.release.md " +
+      "locally. Response: { supportFileId, filePath, created, release }.",
+    inputSchema: S.upsertReleaseNoteInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.upsertReleaseNoteInput>;
+      return postMcp("/api/mcp/upsert_release_note", {
+        version: a.version.trim(),
+        content: a.content,
+      });
+    },
+  },
+  {
+    kebab: "get-release-note",
+    description:
+      "Fetch the release notes markdown for a release. version (release label) is required. " +
+      "Response: found (false when no notes exist), supportFileId, filePath, content.",
+    inputSchema: S.getReleaseNoteInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.getReleaseNoteInput>;
+      return postMcp("/api/mcp/get_release_note", { version: a.version.trim() });
+    },
+  },
+  {
     kebab: "create-security-scan",
     description:
       "Create a queued security scan on a release. version (release label) is required. Provide " +
