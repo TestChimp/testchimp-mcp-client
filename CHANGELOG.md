@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
 
 ### Added
 
@@ -18,7 +18,7 @@
 - Story ids such as `US-12` are accepted by `get-pathway-coverage`, `get-feature-flag-coverage` and `set-story-feature-flag-relevance` (tool and CLI). Anything that is not a positive integer or `US-<n>` is rejected instead of reaching the server as null or being dropped.
 - `get-pathway-coverage` and `get-feature-flag-coverage` CLI: non-numeric values for number flags (`--max-stories`, `--window-start-millis`, `--window-end-millis`, `--prod-window-days`, `--test-window-days`, `--max-entrypoints`, `--max-gaps`) now fail with a clear error instead of being ignored.
 
-Tool count is now 100. Needs a backend with the pathway and code coverage endpoints (see AwareRepo). Version is not bumped here: it moves in the release change.
+Tool count is now 102. Needs a backend with the pathway, code coverage and release note endpoints (see AwareRepo). `server.json` version is 2.1.0. Do not run `mcp-publisher` from this change.
 
 ## 2.0.8
 
