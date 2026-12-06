@@ -2061,7 +2061,7 @@ export function buildCliProgram(): Command {
       .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-code-coverage")!.description)
       .addOption(jsonInputOption()),
   )
-    .option("--scope <changed|all>", "CHANGED (default): delta since prior; ALL: full inventory at head")
+    .option("--scope <changed|all>", "view filter: CHANGED (default) lists what changed since the prior release; ALL lists every function alive at the release")
     .option("--states <csv>", "only these states, e.g. NOT_EXECUTED,CHANGED_AFTER_LAST_TEST")
     .option("--component <name>", "only this component")
     .option("--path-prefix <path>", "repo-relative path prefix")
@@ -2124,14 +2124,16 @@ export function buildCliProgram(): Command {
           "objects, nothing leaves your machine but hashes, signatures, paths and line numbers) and upload them. " +
           "Reads .testchimp/coverage.json for components (whole repo if absent). Needs @testchimp/code-coverage. " +
           "With a project key the commits come from the release; with a restricted CI key pass --head-sha and --prior-sha. " +
-          "--scope all inventories every function at head (full universe); default is changed (delta).",
+          "Coverage is measured for every function the tests run, changed or not; --scope only decides what is uploaded. " +
+          "The default (changed) uploads just what changed since the prior release. Use --scope all once, on the first " +
+          "scan or when get-code-coverage reports NEEDS_BASELINE or GAP, to upload the full function inventory.",
       ),
     "Release version / label to attach the change set to (required)",
   )
     .option("--head-sha <sha>", "release head commit (default: the release's git commit)")
     .option("--prior-sha <sha>", "prior release commit (default: the prior release's git commit)")
     .option("--first-release", "treat every function at head as changed (no prior release)")
-    .option("--scope <changed|all>", "changed (default): delta since prior; all: full inventory at head")
+    .option("--scope <changed|all>", "upload mode: changed (default) sends what changed since the prior release; all sends the full inventory (creates a baseline). Does not change which functions get coverage")
     .option("--config <path>", "coverage config (default .testchimp/coverage.json)")
     .option("--no-cache", "do not use ~/.testchimp/cache/code-inventory")
     .option("--dry-run", "scan and report; upload nothing")

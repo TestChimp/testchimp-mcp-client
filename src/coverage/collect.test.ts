@@ -55,4 +55,79 @@ describe("coverage collect", () => {
     dirty.GitRepo.open = async () => ({ root: "/repo", resolveCommit: async (r: string) => r, isDirty: async () => true, lsTree: async () => new Map() });
     assert.equal(await run(dirty), "CODE_COLLECTOR_DIRTY");
   });
+
+  it("collects containerized coverage-py with pathMap and deferred dotnet-coverage Cobertura", async () => {
+    let pyOptsReceived: any;
+    const lib = fakeLib({
+      GitRepo: {
+        open: async () => ({
+          root: "/repo",
+          resolveCommit: async () => "b".repeat(40),
+          isDirty: async () => false,
+          lsTree: async () => new Map([["services/ml/views.py", "b1"], ["services/billing/Billing.cs", "b2"]]),
+        }),
+      },
+      loadCodeCoverageConfig: () => ({
+        components: [
+          {
+            name: "ml",
+            sourceRoots: ["services/ml"],
+            pathMap: { "/app": "services/ml" },
+            collectors: [{ type: "coverage-py", dataDir: ".testchimp/py", container: "compose:ml", containerDataDir: "/cov" }],
+          },
+          {
+            name: "billing",
+            sourceRoots: ["services/billing"],
+            collectors: [
+              {
+                type: "dotnet-coverage",
+                mode: "deferred",
+                reportPath: ".testchimp/dotnet/cobertura.xml",
+                pathMap: { "/src": "services/billing" },
+              },
+            ],
+          },
+        ],
+      }),
+      makeScope: () => (p: string) => ({ component: { name: p.startsWith("services/ml") ? "ml" : "billing" } }),
+      normalizeSourcePath: (raw: string, opts?: { pathMap?: Record<string, string> }) => {
+        if (opts?.pathMap?.["/app"] && raw.startsWith("/app/")) return `services/ml/${raw.slice(5)}`;
+        if (opts?.pathMap?.["/src"] && raw.startsWith("/src/")) return `services/billing/${raw.slice(5)}`;
+        return null;
+      },
+      coveragePyReport: async (_dir: string, _out: string, opts: any) => {
+        pyOptsReceived = opts;
+        return JSON.stringify({ files: { "/app/views.py": { executed_lines: [1], missing_lines: [] } } });
+      },
+      parseCoveragePyJson: (txt: string, resolve: (r: string) => string | null) => {
+        const j = JSON.parse(txt);
+        const m = new Map();
+        for (const k of Object.keys(j.files)) {
+          const p = resolve(k);
+          if (p) m.set(p, {});
+        }
+        return m;
+      },
+      readCobertura: () => "<coverage/>",
+      parseCoberturaXml: (_xml: string, resolve: (r: string) => string | null) => {
+        const p = resolve("/src/Billing.cs");
+        return p ? new Map([[p, {}]]) : new Map();
+      },
+      buildEvidence: (_inv: any, cov: Map<string, any>) => {
+        const first = [...cov.keys()][0];
+        const comp = first?.startsWith("services/ml") ? "ml" : "billing";
+        return { units: [{ componentName: comp, functionId: `f-${comp}`, bodyHash: "h", executableRelLines: [1], coveredRelLines: [1] }] };
+      },
+    });
+    const posts: [string, any][] = [];
+    const res = await runCollect({ batchId: "b-cont" }, { lib, post: async (p, b) => void posts.push([p, b]), log: () => {}, now: () => 10 });
+    assert.deepEqual(res, [
+      { component: "ml", status: "CODE_COLLECTOR_OK", functions: 1 },
+      { component: "billing", status: "CODE_COLLECTOR_OK", functions: 1 },
+    ]);
+    assert.deepEqual(pyOptsReceived.pathMap, { "/app": "services/ml" });
+    assert.equal(pyOptsReceived.container, "compose:ml");
+    const closeCollectors = posts.filter((x) => x[0] === BATCH_CLOSE_PATH).map((x) => x[1].collectors[0].collectorType);
+    assert.deepEqual(closeCollectors, ["coverage-py", "dotnet-coverage"]);
+  });
 });

@@ -56,4 +56,67 @@ describe("coverage doctor", () => {
     );
     assert.ok(f.some((x) => x.severity === "error" && /stale classesDir|bytecode the agent/i.test(x.message)));
   });
+
+  it("checks containerized node-inspector path resolution, container jacoco-tcp, dotnet-coverage and coverage-py", async () => {
+    const fErr = await runDoctor(
+      [
+        {
+          name: "scriptservice",
+          sourceRoots: ["services/scriptservice"],
+          collectors: [{ type: "node-inspector", endpoints: ["127.0.0.1:9229"] }],
+        },
+      ],
+      "/repo",
+      probes({
+        nodeInspectorPathsMatch: async () => ({
+          status: "error",
+          message: 'no loaded scripts at 127.0.0.1:9229 (e.g. file:///app/dist/server.js) resolved under sourceRoots [services/scriptservice]: add "pathMap"',
+        }),
+      }),
+    );
+    assert.ok(fErr.some((x) => x.severity === "error" && /pathMap/.test(x.message)));
+
+    const fOk = await runDoctor(
+      [
+        {
+          name: "featureservice",
+          sourceRoots: ["services/featureservice/src/main/java"],
+          collectors: [
+            {
+              type: "jacoco-tcp",
+              endpoint: "127.0.0.1:6301",
+              container: "compose:featureservice",
+              containerClassesPath: "/app/app.jar",
+            },
+          ],
+        },
+        {
+          name: "billing-live",
+          sourceRoots: ["services/billing"],
+          collectors: [{ type: "dotnet-coverage", mode: "live", sessionId: "s", container: "compose:billing" }],
+        },
+        {
+          name: "billing-def",
+          sourceRoots: ["services/billing2"],
+          collectors: [{ type: "dotnet-coverage", mode: "deferred", reportPath: ".testchimp/dotnet/cobertura.xml" }],
+        },
+        {
+          name: "ml",
+          sourceRoots: ["services/ml"],
+          pathMap: { "/app": "services/ml" },
+          collectors: [{ type: "coverage-py", dataDir: ".testchimp/py", container: "compose:ml", containerDataDir: "/cov" }],
+        },
+      ],
+      "/repo",
+      probes({
+        containerRunning: async () => ({ running: true, id: "cid1" }),
+        containerHasCommand: async () => true,
+        jacocoClassesMatch: async (_ep, _dirs, _roots, cont) => {
+          assert.equal(cont?.selector, "compose:featureservice");
+          return { status: "ok" };
+        },
+      }),
+    );
+    assert.ok(fOk.every((x) => x.severity === "ok"), JSON.stringify(fOk));
+  });
 });

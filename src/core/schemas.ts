@@ -1763,7 +1763,6 @@ export const codeCoverageStateSchema = z.enum([
   "NOT_EXECUTED",
   "NOT_REACHED",
   "NOT_INSTRUMENTED",
-  "UNCHANGED",
 ]);
 
 const codeCoverageStatesField = z
@@ -1786,7 +1785,10 @@ export const codeCoverageScopeSchema = z
 export const getCodeCoverageInput = z.object({
   /** Release catalog version / label. Omit to use the latest non-archived catalog release. */
   release: z.string().min(1).optional(),
-  /** CHANGED (default): delta since prior release. ALL: full inventory at head. */
+  /**
+   * View filter only; coverage is measured for every function the tests ran. CHANGED (default): functions that
+   * changed since the prior release. ALL: every function alive at the release, changed or not.
+   */
   coverageScope: codeCoverageScopeSchema.optional(),
   /** Only functions in these states (default: all). Accepts COVERED or CODE_COVERAGE_COVERED. */
   states: codeCoverageStatesField,
