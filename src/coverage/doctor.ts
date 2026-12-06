@@ -10,6 +10,7 @@ import * as path from "node:path";
 export interface DoctorComponent {
   name: string;
   sourceRoots: string[];
+  pathMap?: Record<string, string>;
   collectors?: any[];
   edgeRuntime?: boolean;
 }
@@ -20,6 +21,12 @@ export type JacocoMatchResult =
   | { status: "error"; message: string }
   | { status: "skip"; message: string };
 
+export type NodeInspectorPathResult =
+  | { status: "ok"; message: string }
+  | { status: "error"; message: string }
+  | { status: "warn"; message: string }
+  | { status: "skip"; message: string };
+
 export interface DoctorProbes {
   /** Resolves true when `GET http://<endpoint>/json/version` answers. */
   inspectorReachable(endpoint: string): Promise<boolean>;
@@ -27,18 +34,41 @@ export interface DoctorProbes {
   dirExists(p: string): boolean;
   hasCommand(cmd: string, args?: string[]): Promise<boolean>;
   /**
-   * Optional: dump JaCoCo (no reset) and report against classesDir. Catches Docker/image vs host
-   * `build/classes` skew that mere "dir exists" misses. Skip when the scanner/CLI jar is unavailable.
+   * Optional: non-destructively sample loaded scripts from a live Node inspector and check that at least one
+   * server script resolves (via sourceMaps + pathMap + normalizeSourcePath) under `sourceRoots`.
+   */
+  nodeInspectorPathsMatch?(
+    endpoint: string,
+    opts: {
+      repoRoot: string;
+      sourceRoots: string[];
+      pathMap?: Record<string, string>;
+      sourceMaps?: { from?: string; dir?: string };
+    },
+  ): Promise<NodeInspectorPathResult>;
+  /**
+   * Optional: dump JaCoCo (no reset) and report against `classesDir` or extracted container classes.
+   * Catches Docker/image vs host `build/classes` skew that mere "dir exists" misses.
    */
   jacocoClassesMatch?(
     endpoint: string,
-    classesDir: string,
+    classesDirs: string | string[],
     sourceRoots: string[],
+    container?: { selector: string; classesPath: string; includeJars?: string[]; repoRoot: string },
   ): Promise<JacocoMatchResult>;
+  /** Optional: check whether a Docker container selector (`name` or `compose:<svc>`) is running. */
+  containerRunning?(selector: string, repoRoot: string): Promise<{ running: boolean; id?: string; error?: string }>;
+  /** Optional: check whether a command exists inside a running container (`docker exec <id> <cmd> ...`). */
+  containerHasCommand?(selector: string, repoRoot: string, cmd: string, args?: string[]): Promise<boolean>;
 }
 
 export type Severity = "ok" | "warn" | "error";
 export interface DoctorFinding { component: string; collector: string; severity: Severity; message: string }
+
+function mergePathMaps(a?: Record<string, string>, b?: Record<string, string>): Record<string, string> | undefined {
+  if (!a && !b) return undefined;
+  return { ...(a ?? {}), ...(b ?? {}) };
+}
 
 export async function runDoctor(components: DoctorComponent[], repoRoot: string, probes: DoctorProbes): Promise<DoctorFinding[]> {
   const out: DoctorFinding[] = [];
@@ -53,6 +83,7 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
       if (k.type !== "browser" && k.buildSha?.from === "meta") {
         add(c.name, String(k.type), "error", 'buildSha {"from":"meta"} only works for browser collectors; use "head", "env" or "url" for a server');
       }
+      const pathMap = mergePathMaps(c.pathMap, k.pathMap);
       switch (k.type) {
         case "browser":
           add(c.name, "browser", "ok", "collected by the Playwright reporter (Chromium only); needs source maps or unbundled sources");
@@ -65,33 +96,95 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           for (const e of k.endpoints as string[]) {
             const ok = await probes.inspectorReachable(e);
             const dns = !/^(\d{1,3}(\.\d{1,3}){3}|localhost|\[.*\]):/i.test(e);
-          add(c.name, "node-inspector", ok ? "ok" : "error", ok ? `inspector reachable at ${e}` : `no inspector at ${e}: start the server with node --inspect=${e} (bind to 127.0.0.1)${dns ? "; Node rejects inspector requests addressed by a DNS name, use an IP address" : ""}`);
+            add(
+              c.name,
+              "node-inspector",
+              ok ? "ok" : "error",
+              ok
+                ? `inspector reachable at ${e}`
+                : `no inspector at ${e}: start the server with node --inspect=${e} (in Docker: --inspect=0.0.0.0:9229 inside the container and publish -p 127.0.0.1:9229:9229)${dns ? "; Node rejects inspector requests addressed by a DNS name, use an IP address" : ""}`,
+            );
+            if (ok && probes.nodeInspectorPathsMatch) {
+              const res = await probes.nodeInspectorPathsMatch(e, {
+                repoRoot,
+                sourceRoots: c.sourceRoots ?? [],
+                pathMap,
+                sourceMaps: k.sourceMaps,
+              });
+              if (res.status === "ok") add(c.name, "node-inspector", "ok", res.message);
+              else if (res.status === "warn") add(c.name, "node-inspector", "warn", res.message);
+              else if (res.status === "error") add(c.name, "node-inspector", "error", res.message);
+            }
           }
           break;
         case "jacoco-tcp": {
-          if (!k.endpoint || !k.classesDir) {
-            add(c.name, "jacoco-tcp", "error", 'jacoco-tcp needs "endpoint" and "classesDir"');
+          const hasContainer = !!(k.container && k.containerClassesPath);
+          if (!k.endpoint || (!k.classesDir && !hasContainer)) {
+            add(c.name, "jacoco-tcp", "error", 'jacoco-tcp needs "endpoint" and either "classesDir" or ("container" + "containerClassesPath")');
             break;
           }
           const ok = await probes.tcpReachable(k.endpoint);
-          add(c.name, "jacoco-tcp", ok ? "ok" : "error", ok ? `JaCoCo agent reachable at ${k.endpoint}` : `no JaCoCo agent at ${k.endpoint}: run the JVM with -javaagent:jacocoagent.jar=output=tcpserver,address=127.0.0.1,port=...`);
-          const classes = path.resolve(repoRoot, k.classesDir);
-          const has = probes.dirExists(classes);
-          add(c.name, "jacoco-tcp", has ? "ok" : "error", has ? `classesDir ${k.classesDir} exists` : `classesDir ${k.classesDir} not found: build the project first`);
-          if (ok && has && probes.jacocoClassesMatch) {
+          add(
+            c.name,
+            "jacoco-tcp",
+            ok ? "ok" : "error",
+            ok
+              ? `JaCoCo agent reachable at ${k.endpoint}`
+              : `no JaCoCo agent at ${k.endpoint}: run the JVM with -javaagent:jacocoagent.jar=output=tcpserver,address=127.0.0.1,port=... (in Docker: address=0.0.0.0 inside container and publish 127.0.0.1:hostPort:containerPort)`,
+          );
+          let hasClasses = false;
+          let classesResolved = "";
+          if (hasContainer) {
+            if (probes.containerRunning) {
+              const cr = await probes.containerRunning(k.container, repoRoot);
+              add(
+                c.name,
+                "jacoco-tcp",
+                cr.running ? "ok" : "error",
+                cr.running ? `container ${k.container} is running` : `container ${k.container} is not running (${cr.error ?? "start the stack first"})`,
+              );
+              hasClasses = cr.running;
+            } else {
+              hasClasses = true;
+            }
+          } else if (k.classesDir) {
+            classesResolved = path.resolve(repoRoot, k.classesDir);
+            hasClasses = probes.dirExists(classesResolved);
+            add(c.name, "jacoco-tcp", hasClasses ? "ok" : "error", hasClasses ? `classesDir ${k.classesDir} exists` : `classesDir ${k.classesDir} not found: build the project first`);
+          }
+          if (ok && hasClasses && probes.jacocoClassesMatch) {
             const roots = (c.sourceRoots ?? []).map((r) => path.resolve(repoRoot, r));
-            const match = await probes.jacocoClassesMatch(k.endpoint, classes, roots);
+            const match = await probes.jacocoClassesMatch(
+              k.endpoint,
+              classesResolved ? [classesResolved] : [],
+              roots,
+              hasContainer
+                ? {
+                    selector: k.container,
+                    classesPath: k.containerClassesPath,
+                    includeJars: k.containerIncludeJars,
+                    repoRoot,
+                  }
+                : undefined,
+            );
             if (match.status === "stale") {
               add(
                 c.name,
                 "jacoco-tcp",
                 "error",
-                `${match.message}. classesDir must be the bytecode the agent instrumented (for Docker SUTs: extract classes from the running image / mount the image build output; host build/classes alone is often stale).`,
+                `${match.message}. classesDir must be the bytecode the agent instrumented (for Docker SUTs: configure "container" + "containerClassesPath": "/app/app.jar", or mount the image build output; host build/classes alone is often stale).`,
               );
             } else if (match.status === "error") {
               add(c.name, "jacoco-tcp", "error", match.message);
             } else if (match.status === "ok") {
-              add(c.name, "jacoco-tcp", "ok", `classesDir matches the running agent at ${k.endpoint}`);
+              add(
+                c.name,
+                "jacoco-tcp",
+                "ok",
+                hasContainer
+                  ? `container bytecode (${k.container}:${k.containerClassesPath}) matches the running agent at ${k.endpoint}`
+                  : `classesDir matches the running agent at ${k.endpoint}`,
+              );
             } else if (match.status === "skip") {
               add(c.name, "jacoco-tcp", "warn", match.message);
             }
@@ -99,13 +192,84 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           break;
         }
         case "dotnet-coverage": {
-          const has = await probes.hasCommand("dotnet-coverage");
-          add(c.name, "dotnet-coverage", has ? "warn" : "error", has ? "dotnet-coverage found (experimental, not verified against a live server)" : "dotnet-coverage tool not installed: dotnet tool install -g dotnet-coverage");
+          const mode: "live" | "deferred" = k.mode === "deferred" ? "deferred" : "live";
+          if (mode === "deferred") {
+            if (!k.reportPath) {
+              add(c.name, "dotnet-coverage", "error", 'dotnet-coverage mode "deferred" needs "reportPath"');
+              break;
+            }
+            const parentDir = path.dirname(path.resolve(repoRoot, k.reportPath));
+            const exists = probes.dirExists(parentDir);
+            add(
+              c.name,
+              "dotnet-coverage",
+              exists ? "ok" : "warn",
+              exists
+                ? `deferred Cobertura output dir ${path.relative(repoRoot, parentDir) || "."} exists; run \`testchimp coverage collect --batch <id>\` after the server stops`
+                : `deferred Cobertura parent dir for ${k.reportPath} does not exist yet (bind-mount it into the .NET container before starting)`,
+            );
+            break;
+          }
+          if (!k.sessionId) {
+            add(c.name, "dotnet-coverage", "error", 'dotnet-coverage mode "live" needs "sessionId"');
+            break;
+          }
+          if (k.container) {
+            if (probes.containerRunning) {
+              const cr = await probes.containerRunning(k.container, repoRoot);
+              if (!cr.running) {
+                add(c.name, "dotnet-coverage", "error", `container ${k.container} is not running (${cr.error ?? "start the stack first"})`);
+                break;
+              }
+            }
+            const hasInContainer = probes.containerHasCommand
+              ? await probes.containerHasCommand(k.container, repoRoot, "dotnet-coverage", ["--version"])
+              : true;
+            add(
+              c.name,
+              "dotnet-coverage",
+              hasInContainer ? "ok" : "error",
+              hasInContainer
+                ? `dotnet-coverage found in container ${k.container}`
+                : `dotnet-coverage not installed inside container ${k.container}: install with dotnet tool install --tool-path /tools dotnet-coverage and add to PATH`,
+            );
+          } else {
+            const has = await probes.hasCommand("dotnet-coverage");
+            add(c.name, "dotnet-coverage", has ? "warn" : "error", has ? "dotnet-coverage found (experimental, not verified against a live server)" : "dotnet-coverage tool not installed: dotnet tool install -g dotnet-coverage");
+          }
           break;
         }
         case "coverage-py": {
-          const has = await probes.hasCommand("python3", ["-m", "coverage"]);
-          add(c.name, "coverage-py", has ? "ok" : "error", has ? "coverage.py found; run `testchimp coverage collect` after the server stops" : "coverage.py not installed for python3: pip install coverage");
+          if (!k.dataDir) {
+            add(c.name, "coverage-py", "error", 'coverage-py needs "dataDir"');
+            break;
+          }
+          if (k.container && k.containerDataDir) {
+            if (probes.containerRunning) {
+              const cr = await probes.containerRunning(k.container, repoRoot);
+              if (!cr.running) {
+                add(c.name, "coverage-py", "error", `container ${k.container} is not running (${cr.error ?? "start the stack first"})`);
+                break;
+              }
+            }
+            const hasInContainer = probes.containerHasCommand
+              ? await probes.containerHasCommand(k.container, repoRoot, "python3", ["-m", "coverage", "--version"])
+              : true;
+            add(
+              c.name,
+              "coverage-py",
+              hasInContainer ? "ok" : "error",
+              hasInContainer
+                ? `coverage.py found inside container ${k.container}; run \`testchimp coverage collect --batch <id>\` after the server stops`
+                : `coverage.py not installed inside container ${k.container}: pip install coverage`,
+            );
+            if (!pathMap || !Object.keys(pathMap).length) {
+              add(c.name, "coverage-py", "warn", `containerized coverage-py has no "pathMap": add e.g. {"/app": "${(c.sourceRoots ?? [""])[0]}"} so container paths map to repo files`);
+            }
+          } else {
+            const has = await probes.hasCommand("python3", ["-m", "coverage"]);
+            add(c.name, "coverage-py", has ? "ok" : "error", has ? "coverage.py found; run `testchimp coverage collect` after the server stops" : "coverage.py not installed for python3: pip install coverage");
+          }
           break;
         }
         default:
@@ -116,7 +280,26 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
   return out;
 }
 
+function underAnyRoot(repoRelPath: string, sourceRoots: string[]): boolean {
+  if (!sourceRoots.length) return true;
+  for (const r of sourceRoots) {
+    const clean = r.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!clean) return true;
+    if (repoRelPath === clean || repoRelPath.startsWith(clean + "/")) return true;
+  }
+  return false;
+}
+
 export function realProbes(): DoctorProbes {
+  const loadLib = async (): Promise<any | null> => {
+    try {
+      const optionalPackage = "@testchimp/code-coverage";
+      return await import(optionalPackage);
+    } catch {
+      return null;
+    }
+  };
+
   return {
     async inspectorReachable(endpoint) {
       try {
@@ -142,17 +325,120 @@ export function realProbes(): DoctorProbes {
       const { execFile } = await import("node:child_process");
       return await new Promise<boolean>((resolve) => execFile(cmd, args.length ? args.concat(args[0] === "-m" ? ["--version"] : []) : ["--version"], { timeout: 5000 }, (e) => resolve(!e)));
     },
-    async jacocoClassesMatch(endpoint, classesDir, sourceRoots) {
-      let lib: any;
+    async containerRunning(selector, repoRoot) {
+      const lib = await loadLib();
+      if (lib && typeof lib.isContainerRunning === "function") {
+        return await lib.isContainerRunning(selector, { cwd: repoRoot });
+      }
+      const { execFile } = await import("node:child_process");
+      return await new Promise((resolve) => {
+        execFile("docker", ["inspect", "-f", "{{.State.Running}}", selector], { cwd: repoRoot, timeout: 10_000 }, (err, stdout) => {
+          if (err) resolve({ running: false, error: err.message });
+          else resolve({ running: stdout.trim() === "true", id: selector });
+        });
+      });
+    },
+    async containerHasCommand(selector, repoRoot, cmd, args = ["--version"]) {
+      const lib = await loadLib();
+      let id = selector;
+      if (lib && typeof lib.resolveContainer === "function") {
+        try {
+          id = await lib.resolveContainer(selector, { cwd: repoRoot });
+        } catch {
+          return false;
+        }
+      }
+      const { execFile } = await import("node:child_process");
+      return await new Promise<boolean>((resolve) => {
+        execFile("docker", ["exec", id, cmd, ...args], { cwd: repoRoot, timeout: 8000 }, (err) => resolve(!err));
+      });
+    },
+    async nodeInspectorPathsMatch(endpoint, opts) {
+      const lib = await loadLib();
+      if (!lib || typeof lib.probeNodeInspectorScripts !== "function" || typeof lib.normalizeSourcePath !== "function") {
+        return { status: "skip", message: "install/upgrade @testchimp/code-coverage to verify Node inspector path & source-map resolution" };
+      }
       try {
-        // Same package the reporter uses; optional so doctor still works without it installed.
-        // Held in a variable so the compiler does not require the optional package to be installed.
-        const optionalPackage = "@testchimp/code-coverage";
-        lib = await import(optionalPackage);
-      } catch {
+        const scripts: Array<{ url: string; source?: string }> = await lib.probeNodeInspectorScripts(endpoint);
+        if (!scripts.length) {
+          return { status: "warn", message: `inspector at ${endpoint} reported no loaded user scripts yet` };
+        }
+        const normalize = (raw: string): string | null => lib.normalizeSourcePath(raw, { repoRoot: opts.repoRoot, pathMap: opts.pathMap });
+        const resolveLocalPath = (absMapPath: string): string | undefined => {
+          const mappedRel = typeof lib.applyPathMap === "function" ? lib.applyPathMap(absMapPath, opts.pathMap) : normalize(absMapPath);
+          if (mappedRel) {
+            const cand = path.resolve(opts.repoRoot, mappedRel);
+            if (fs.existsSync(cand)) return cand;
+          }
+          if (opts.sourceMaps?.from === "disk" && opts.sourceMaps.dir) {
+            const base = path.resolve(opts.repoRoot, opts.sourceMaps.dir);
+            const parts = absMapPath.replace(/\\/g, "/").split("/").filter(Boolean);
+            for (let i = 0; i < parts.length; i++) {
+              const cand = path.resolve(base, parts.slice(i).join("/"));
+              if (cand.startsWith(base + path.sep) && fs.existsSync(cand)) return cand;
+            }
+          }
+          return undefined;
+        };
+        const io = {
+          readFile: (p: string) => {
+            if (opts.sourceMaps?.from === "inline") return undefined;
+            try { return fs.readFileSync(p, "utf8"); } catch { return undefined; }
+          },
+          resolveLocalPath,
+        };
+        let matched = 0;
+        let sawUnmappedMapRef = false;
+        const sampleUrls: string[] = [];
+        for (const s of scripts) {
+          if (sampleUrls.length < 3) sampleUrls.push(s.url);
+          if (s.source && typeof lib.loadSourceMap === "function") {
+            const ref = typeof lib.extractSourceMapRef === "function" ? lib.extractSourceMapRef(s.source) : null;
+            const loaded = await lib.loadSourceMap(s.url, s.source, io);
+            if (ref && !loaded) sawUnmappedMapRef = true;
+            if (loaded?.json) {
+              const sources: string[] = Array.isArray(loaded.json.sources) ? loaded.json.sources : [];
+              const mapDir = path.posix.dirname(loaded.mapUrl.replace(/\\/g, "/").replace(/^file:\/\//, ""));
+              for (const rawSrc of sources) {
+                if (typeof rawSrc !== "string") continue;
+                const resolved = rawSrc.startsWith("/") || /^[a-z]+:\/\//i.test(rawSrc) ? rawSrc : path.posix.resolve(mapDir, rawSrc);
+                const norm = normalize(resolved);
+                if (norm && underAnyRoot(norm, opts.sourceRoots)) {
+                  matched++;
+                  break;
+                }
+              }
+              if (matched > 0) break;
+            }
+          }
+          const direct = normalize(s.url);
+          if (direct && underAnyRoot(direct, opts.sourceRoots) && fs.existsSync(path.resolve(opts.repoRoot, direct))) {
+            matched++;
+            break;
+          }
+        }
+        if (matched > 0) {
+          return { status: "ok", message: `inspector scripts at ${endpoint} resolve to sourceRoots` };
+        }
+        const hintMap = sawUnmappedMapRef
+          ? 'external .js.map files could not be read on the host (use "inlineSourceMap": true in tsconfig, or set sourceMaps: {"from":"disk","dir":"..."})'
+          : opts.pathMap
+            ? `check "pathMap" and "sourceRoots"`
+            : `add "pathMap" (e.g. {"/app": "${opts.sourceRoots[0] ?? "services/app"}"}) if the Node server runs inside Docker`;
+        return {
+          status: "error",
+          message: `no loaded scripts at ${endpoint} (e.g. ${sampleUrls.join(", ")}) resolved under sourceRoots [${opts.sourceRoots.join(", ")}]: ${hintMap}`,
+        };
+      } catch (e) {
+        return { status: "warn", message: `could not sample scripts at ${endpoint}: ${(e as Error).message}` };
+      }
+    },
+    async jacocoClassesMatch(endpoint, classesDirs, sourceRoots, container) {
+      const lib = await loadLib();
+      if (!lib) {
         return {
           status: "skip",
-          message: "install @testchimp/code-coverage to verify classesDir matches the running JaCoCo agent",
+          message: "install @testchimp/code-coverage to verify classes match the running JaCoCo agent",
         };
       }
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tc-jacoco-doctor-"));
@@ -160,17 +446,25 @@ export function realProbes(): DoctorProbes {
         const jar =
           typeof lib.ensureJacocoCli === "function"
             ? await lib.ensureJacocoCli()
-            : typeof lib.ensureTool === "function"
-              ? await lib.ensureJacocoCli()
-              : null;
+            : null;
         if (!jar || typeof lib.jacocoDump !== "function" || typeof lib.jacocoReportXml !== "function") {
           return { status: "skip", message: "@testchimp/code-coverage lacks jacocoDump/report helpers" };
+        }
+        let dirs = Array.isArray(classesDirs) ? classesDirs : [classesDirs];
+        if (container) {
+          if (typeof lib.extractContainerClasses !== "function") {
+            return { status: "skip", message: "upgrade @testchimp/code-coverage to verify container classes" };
+          }
+          dirs = await lib.extractContainerClasses(container.selector, container.classesPath, path.join(tmp, "extracted"), {
+            includeJars: container.includeJars,
+            cwd: container.repoRoot,
+          });
         }
         const execFile = path.join(tmp, "jacoco.exec");
         const xmlOut = path.join(tmp, "jacoco.xml");
         // Do not reset counters: doctor must not wipe an in-flight suite batch.
         await lib.jacocoDump(jar, endpoint, execFile, { reset: false });
-        await lib.jacocoReportXml(jar, execFile, [classesDir], sourceRoots.length ? sourceRoots : [classesDir], xmlOut);
+        await lib.jacocoReportXml(jar, execFile, dirs, sourceRoots.length ? sourceRoots : dirs, xmlOut);
         return { status: "ok" };
       } catch (e) {
         const msg = (e as Error).message || String(e);

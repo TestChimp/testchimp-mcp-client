@@ -1,7 +1,8 @@
 /**
- * `testchimp coverage collect --batch <id>`: finishes the deferred collectors (coverage.py). The Python server has
- * to exit before its data can be read, so the reporter leaves those collectors PENDING; this reads the data,
- * builds function evidence at the build commit, uploads it and closes the collectors for the batch.
+ * `testchimp coverage collect --batch <id>`: finishes the deferred collectors (`coverage.py` and deferred
+ * `dotnet-coverage`). Those servers write their coverage data on clean exit (for example `docker compose stop` /
+ * SIGTERM), so the reporter leaves them PENDING; this reads the data, remaps container paths via `pathMap`, builds
+ * function evidence at the build commit, uploads it and closes the collectors for the batch.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -44,6 +45,49 @@ export function chunkRows<T extends { executableRelLines: number[]; coveredRelLi
   return out;
 }
 
+function mergeMaps(lib: any, compMap?: Record<string, string>, collMap?: Record<string, string>): Record<string, string> | undefined {
+  if (typeof lib.mergePathMaps === "function") return lib.mergePathMaps(compMap, collMap);
+  if (!compMap && !collMap) return undefined;
+  return { ...(compMap ?? {}), ...(collMap ?? {}) };
+}
+
+function makePathResolver(
+  lib: any,
+  repoRoot: string,
+  roots: string[],
+  files: Set<string>,
+  pathMap?: Record<string, string>,
+): (raw: string, sources?: string[]) => string | null {
+  return (raw, sources) => {
+    const candidates = [raw, ...(sources ?? []).map((s) => `${s.replace(/\/+$/, "")}/${raw.replace(/^\/+/, "")}`)];
+    for (const c of candidates) {
+      const abs = lib.normalizeSourcePath(c, { repoRoot, pathMap });
+      if (abs && files.has(abs)) return abs;
+    }
+    const rel = raw.replace(/\\/g, "/").replace(/^\/+/, "");
+    for (const r of roots) {
+      const cand = [r.replace(/\/+$/, ""), rel].filter(Boolean).join("/");
+      if (files.has(cand)) return cand;
+    }
+    if (files.has(rel)) return rel;
+    const parts = rel.split("/");
+    for (let i = 0; i < parts.length - 1; i++) {
+      const suffix = parts.slice(i).join("/");
+      for (const r of roots) {
+        const cand = [r.replace(/\/+$/, ""), suffix].filter(Boolean).join("/");
+        if (files.has(cand)) return cand;
+      }
+    }
+    return null;
+  };
+}
+
+function isDeferredCollector(k: any): boolean {
+  if (k?.type === "coverage-py") return true;
+  if (k?.type === "dotnet-coverage" && k?.mode === "deferred") return true;
+  return false;
+}
+
 export async function runCollect(
   opts: { batchId: string; configPath?: string; python?: string },
   deps: CollectDeps,
@@ -59,15 +103,17 @@ export async function runCollect(
     { useDefaultExcludes: config.useDefaultExcludes },
   );
   for (const comp of config.components as any[]) {
-    for (const k of (comp.collectors ?? []).filter((x: any) => x.type === "coverage-py")) {
+    for (const k of (comp.collectors ?? []).filter(isDeferredCollector)) {
+      const collectorType: string = k.type;
       const done = (status: CollectResult["status"], functions = 0, buildSha = "") => {
         results.push({ component: comp.name, status, functions });
         return deps.post(BATCH_CLOSE_PATH, {
           batchInvocationId: opts.batchId,
-          collectors: [{ componentName: comp.name, collectorType: "coverage-py", status, buildSha }],
+          collectors: [{ componentName: comp.name, collectorType, status, buildSha }],
           closedAtMillis: (deps.now ?? Date.now)(),
         });
       };
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tc-deferred-"));
       try {
         const spec = k.buildSha ?? { from: "head" };
         const wanted: string | null =
@@ -78,32 +124,54 @@ export async function runCollect(
           await done("CODE_COLLECTOR_UNRESOLVED");
           continue;
         }
-        if (spec.from === "head" && (await repo.isDirty(comp.sourceRoots.map((r: string) => r || ".").concat([":(exclude).testchimp", ":(exclude).testchimp-batch-invocation-id"])))) {
+        if (
+          spec.from === "head" &&
+          (await repo.isDirty(
+            comp.sourceRoots.map((r: string) => r || ".").concat([":(exclude).testchimp", ":(exclude).testchimp-batch-invocation-id"]),
+          ))
+        ) {
           log(`${comp.name}: uncommitted changes under its source roots; not counted.`);
           await done("CODE_COLLECTOR_DIRTY", 0, sha);
           continue;
         }
-        const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tc-covpy-"));
-        const json = await lib.coveragePyReport(path.resolve(repo.root, k.dataDir), path.join(tmp, "coverage.json"), { python: opts.python });
         const tree: Map<string, string> = await repo.lsTree(sha);
         const files = new Set(tree.keys());
-        const resolve = (raw: string): string | null => {
-          const abs = lib.normalizeSourcePath(raw, { repoRoot: repo.root });
-          if (abs && files.has(abs)) return abs;
-          const rel = raw.replace(/\\/g, "/").replace(/^\/+/, "");
-          for (const r of comp.sourceRoots as string[]) {
-            const c = [r.replace(/\/+$/, ""), rel].filter(Boolean).join("/");
-            if (files.has(c)) return c;
+        const pathMap = mergeMaps(lib, comp.pathMap, k.pathMap);
+        const resolve = makePathResolver(lib, repo.root, comp.sourceRoots as string[], files, pathMap);
+
+        let cov: Map<string, any>;
+        if (collectorType === "coverage-py") {
+          const fmt: "json" | "xml" = k.reportFormat === "xml" ? "xml" : "json";
+          const reportText = await lib.coveragePyReport(
+            path.resolve(repo.root, k.dataDir),
+            path.join(tmp, `coverage.${fmt}`),
+            {
+              python: opts.python,
+              cwd: repo.root,
+              repoRoot: repo.root,
+              pathMap,
+              container: k.container,
+              containerDataDir: k.containerDataDir,
+              format: fmt,
+            },
+          );
+          cov = fmt === "xml" ? lib.parseCoberturaXml(reportText, resolve) : lib.parseCoveragePyJson(reportText, resolve);
+        } else {
+          if (!k.reportPath) {
+            throw new Error('dotnet-coverage mode "deferred" needs "reportPath"');
           }
-          return files.has(rel) ? rel : null;
-        };
-        const cov = lib.parseCoveragePyJson(json, resolve);
+          const xmlText = lib.readCobertura(path.resolve(repo.root, k.reportPath));
+          cov = lib.parseCoberturaXml(xmlText, resolve);
+        }
+
         const paths = [...cov.keys()].filter((p: string) => scope(p)?.component.name === comp.name);
         const inventory = await lib.inventoryAtCommit(repo, sha, { paths, scope, cache: new lib.FileInventoryCache() });
         const { units } = lib.buildEvidence(inventory.values(), cov, "SERVER");
         const rows = lib.mergeEvidence(units.filter((u: any) => u.componentName === comp.name));
         if (!rows.length) {
-          log(`${comp.name}: coverage.py data mapped no repo functions (check sourceRoots and --source).`);
+          log(
+            `${comp.name}: ${collectorType} data mapped no repo functions (check sourceRoots${pathMap ? " and pathMap" : " — if running in Docker, add pathMap"}).`,
+          );
           await done("CODE_COLLECTOR_NOT_COLLECTED", 0, sha);
           continue;
         }
@@ -130,9 +198,15 @@ export async function runCollect(
       } catch (e) {
         log(`${comp.name}: could not collect (${(e as Error).message}).`);
         await done("CODE_COLLECTOR_NOT_COLLECTED");
+      } finally {
+        try {
+          fs.rmSync(tmp, { recursive: true, force: true });
+        } catch {
+          /* ignore */
+        }
       }
     }
   }
-  if (!results.length) log("No coverage-py collectors in .testchimp/coverage.json; nothing to collect.");
+  if (!results.length) log("No deferred collectors (coverage-py or deferred dotnet-coverage) in .testchimp/coverage.json; nothing to collect.");
   return results;
 }

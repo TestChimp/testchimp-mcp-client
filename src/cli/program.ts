@@ -2170,7 +2170,7 @@ export function buildCliProgram(): Command {
 
   coverage
     .command("collect")
-    .description("Finish deferred collectors for a batch (coverage.py): run after the Python server has exited. Reads the data, uploads function evidence and closes the collector.")
+    .description("Finish deferred collectors for a batch (coverage.py, deferred dotnet-coverage): run after the server has exited. Reads the data, remaps container paths if configured, uploads function evidence and closes the collector.")
     .requiredOption("--batch <id>", "batch invocation id (the reporter prints it; also in .testchimp-batch-invocation-id)")
     .option("--config <path>", "coverage config (default .testchimp/coverage.json)")
     .option("--python <bin>", "python interpreter that has coverage installed (default python3)")
