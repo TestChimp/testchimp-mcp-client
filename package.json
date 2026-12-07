@@ -1,6 +1,6 @@
 {
   "name": "@testchimp/cli",
-  "version": "2.2.0",
+  "version": "2.2.0-rc.1",
   "description": "TestChimp CLI and MCP server: QA platform for coding agents. Coverage signals (scenario, API contract, TrueCoverage), in-repo test plans, verified tests, release readiness.",
   "repository": {
     "type": "git",
@@ -22,7 +22,7 @@
   ],
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test dist/core/client.test.js dist/core/tools.test.js dist/cli/program.test.js dist/coverage/releaseScan.test.js dist/coverage/doctor.test.js dist/coverage/collect.test.js dist/coverage/planGate.test.js dist/coverage/scanner.test.js dist/mcp/httpServer.test.js dist/workspace/projectsRegistry.test.js dist/workspace/workspaceCredsFile.test.js dist/gitSync/gitSync.test.js dist/bots/bindingFile.test.js dist/agentwatch/connect.test.js dist/agentwatch/pairing.test.js dist/chimphands/llmRetryProxy.test.js dist/chimphands/midTurnSteering.test.js dist/chimphands/steeringSidecar.test.js dist/chimphands/agentBranch.test.js dist/chimphands/worktreeCommitPaths.test.js",
+    "test": "npm run build && node --test dist/core/client.test.js dist/core/tools.test.js dist/cli/program.test.js dist/coverage/releaseScan.test.js dist/coverage/doctor.test.js dist/coverage/collect.test.js dist/coverage/planGate.test.js dist/coverage/scanner.test.js dist/mcp/httpServer.test.js dist/workspace/projectsRegistry.test.js dist/workspace/workspaceCredsFile.test.js dist/gitSync/gitSync.test.js dist/gitSync/openapi.test.js dist/bots/bindingFile.test.js dist/agentwatch/connect.test.js dist/agentwatch/pairing.test.js dist/chimphands/llmRetryProxy.test.js dist/chimphands/midTurnSteering.test.js dist/chimphands/steeringSidecar.test.js dist/chimphands/agentBranch.test.js dist/chimphands/worktreeCommitPaths.test.js",
     "watch": "tsc --watch",
     "start": "node dist/bin/testchimp.js",
     "prepublishOnly": "npm run build"
@@ -33,11 +33,14 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
     "commander": "^12.1.0",
+    "picomatch": "^4.0.7",
     "ws": "^8.21.3",
+    "yaml": "^2.9.1",
     "zod": "^4.3.6"
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
+    "@types/picomatch": "^4.0.3",
     "@types/ws": "^8.18.1",
     "typescript": "^6.0.2"
   },

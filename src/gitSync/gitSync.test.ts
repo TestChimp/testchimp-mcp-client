@@ -93,6 +93,16 @@ describe("git-sync providers", () => {
     assert.equal(ctx.repository, "grp/app");
     assert.equal(ctx.defaultBranch, "develop");
     assert.equal(ctx.hostUrl, "https://gitlab.example.com");
+    assert.equal(ctx.manual, false);
+  });
+
+  it("flags manual runs: GitLab web/api/trigger pipelines and GitHub workflow_dispatch", () => {
+    const gl = (source: string) => contextFromEnv({ GITLAB_CI: "true", CI_PROJECT_PATH: "g/a", CI_PIPELINE_SOURCE: source });
+    for (const source of ["web", "api", "trigger"]) assert.equal(gl(source).manual, true, source);
+    for (const source of ["push", "merge_request_event", "schedule"]) assert.equal(gl(source).manual, false, source);
+    const gh = (name: string) => contextFromEnv({ GITHUB_ACTIONS: "true", GITHUB_REPOSITORY: "a/b", GITHUB_EVENT_NAME: name });
+    assert.equal(gh("workflow_dispatch").manual, true);
+    assert.equal(gh("push").manual, false);
   });
 
   it("reads the GitHub default branch and before-sha from the event payload", () => {
@@ -269,14 +279,11 @@ describe("git-sync helpers", () => {
     assert.equal(resolveDefaultBranch(none, none, {}, noGit), "main");
   });
 
-  it("filterAllowlisted keeps only mapped folders and the openapi tree", () => {
+  it("filterAllowlisted keeps only changed files under the tests and plans folders", () => {
     const cfg = { testsFolder: "tests", plansFolder: "plans", openapiRootPaths: ["api/openapi.yaml"], defaultBranch: "" };
     assert.deepEqual(
-      filterAllowlisted(
-        ["tests/a.ts", "plans/x.md", "api/openapi.yaml", "api/schemas/user.yaml", "src/app.ts", "testsx/a.ts"],
-        cfg,
-      ),
-      ["tests/a.ts", "plans/x.md", "api/openapi.yaml", "api/schemas/user.yaml"],
+      filterAllowlisted(["tests/a.ts", "plans/x.md", "api/openapi.yaml", "src/app.ts", "testsx/a.ts"], cfg),
+      ["tests/a.ts", "plans/x.md"],
     );
   });
 

@@ -2795,7 +2795,21 @@ export function buildCliProgram(): Command {
     .option("--before-sha <sha>", "Override the previous commit of the push")
     .option("--after-sha <sha>", "Override the commit being synced")
     .option("--host-url <url>", "Self-hosted GitLab / Bitbucket base URL")
+    .option(
+      "--print-trigger-paths",
+      "Print the path filters a CI trigger needs (one per line) and exit; local only, needs no key",
+    )
     .action(async (opts) => {
+      if (opts.printTriggerPaths) {
+        const { listTriggerPaths } = await import("../gitSync/core.js");
+        const { execFileSync } = await import("node:child_process");
+        const cwd = process.cwd();
+        const git = (args: string[]) =>
+          execFileSync("git", args, { cwd, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
+        const log = { info() {}, warning: (m: string) => void console.error(`warning: ${m}`) };
+        console.log(listTriggerPaths(String(opts.config), cwd, git, log).join("\n"));
+        return;
+      }
       const { runGitSync } = await import("../gitSync/core.js");
       const ingress = process.env.TESTCHIMP_INGRESS_URL?.trim();
       const backend = process.env.TESTCHIMP_BACKEND_URL?.trim();

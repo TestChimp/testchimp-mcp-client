@@ -18,6 +18,8 @@ export interface GitRunContext {
   beforeSha: string;
   afterSha: string;
   hostUrl: string;
+  /** A run somebody started on purpose (GitHub workflow_dispatch, GitLab web/api/trigger pipeline): always a full resync. */
+  manual: boolean;
 }
 
 export type Env = Record<string, string | undefined>;
@@ -59,6 +61,7 @@ export function githubContext(env: Env, readEvent: EventReader = readJsonFile): 
     beforeSha: t(event.before),
     afterSha: t(env.GITHUB_SHA),
     hostUrl: t(env.GITHUB_SERVER_URL),
+    manual: t(env.GITHUB_EVENT_NAME) === "workflow_dispatch",
   };
 }
 
@@ -71,6 +74,7 @@ export function gitlabContext(env: Env): GitRunContext {
     beforeSha: t(env.CI_COMMIT_BEFORE_SHA),
     afterSha: t(env.CI_COMMIT_SHA),
     hostUrl: t(env.CI_SERVER_URL),
+    manual: ["web", "api", "trigger"].includes(t(env.CI_PIPELINE_SOURCE)),
   };
 }
 
@@ -84,6 +88,8 @@ export function bitbucketContext(env: Env): GitRunContext {
     beforeSha: "",
     afterSha: t(env.BITBUCKET_COMMIT),
     hostUrl: "",
+    // No pipeline-type variable: the manual (custom) pipeline passes --force-baseline instead.
+    manual: false,
   };
 }
 
@@ -96,6 +102,7 @@ export function genericContext(env: Env): GitRunContext {
     beforeSha: t(env.TESTCHIMP_GIT_BEFORE_SHA),
     afterSha: t(env.TESTCHIMP_GIT_AFTER_SHA),
     hostUrl: t(env.TESTCHIMP_GIT_HOST_URL),
+    manual: false,
   };
 }
 

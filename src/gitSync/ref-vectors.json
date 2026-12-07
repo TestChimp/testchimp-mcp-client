@@ -1,0 +1,107 @@
+{
+  "_comment": "Conformance vectors for local $ref extraction. The server (OasSpecSyncService.extractLocalRefPaths, Java), the GitHub Action (src/openapi.js) and the CLI (src/gitSync/openapi.ts) must all return exactly `expected` (a set of repo-relative file paths, order ignored) for `content` stored at `path`. Copied verbatim to testchimp-mcp-client/src/gitSync/ref-vectors.json: change both together.",
+  "refs": [
+    {
+      "name": "block style, relative path with a fragment",
+      "path": "api/openapi.yaml",
+      "content": "openapi: 3.0.0\npaths:\n  /pay:\n    $ref: \"./paths/pay.yaml#/PayPath\"\n",
+      "expected": ["api/paths/pay.yaml"]
+    },
+    {
+      "name": "flow style and unquoted values",
+      "path": "api/openapi.yaml",
+      "content": "a: { $ref: 'x.yaml#/A' }\nb: { $ref: y.yaml }\n",
+      "expected": ["api/x.yaml", "api/y.yaml"]
+    },
+    {
+      "name": "json document",
+      "path": "api/spec.json",
+      "content": "{\"paths\":{\"/p\":{\"$ref\":\"paths/p.json#/x\"}},\"components\":{\"schemas\":{\"S\":{\"allOf\":[{\"$ref\":\"s.json\"}]}}}}",
+      "expected": ["api/paths/p.json", "api/s.json"]
+    },
+    {
+      "name": "internal and remote refs are not files",
+      "path": "api/openapi.yaml",
+      "content": "a: { $ref: '#/components/schemas/A' }\nb: { $ref: 'https://example.com/x.yaml#/B' }\nc: { $ref: 'http://example.com/y.yaml' }\n",
+      "expected": []
+    },
+    {
+      "name": "root-relative refs start at the repository root",
+      "path": "services/api/openapi.yaml",
+      "content": "a: { $ref: '/shared/common.yaml#/A' }\n",
+      "expected": ["shared/common.yaml"]
+    },
+    {
+      "name": "parent traversal inside the repository is normalised",
+      "path": "services/api/v1/openapi.yaml",
+      "content": "a: { $ref: '../../../shared/x.yaml' }\nb: { $ref: '../common/y.yaml' }\nc: { $ref: './z/../w.yaml' }\n",
+      "expected": ["shared/x.yaml", "services/api/common/y.yaml", "services/api/v1/w.yaml"]
+    },
+    {
+      "name": "a ref in a comment is not a ref",
+      "path": "api/openapi.yaml",
+      "content": "# a: { $ref: 'commented.yaml' }\nreal: { $ref: 'real.yaml' } # $ref: trailing.yaml\n",
+      "expected": ["api/real.yaml"]
+    },
+    {
+      "name": "refs nested in lists and maps at any depth",
+      "path": "api/openapi.yaml",
+      "content": "components:\n  schemas:\n    A:\n      allOf:\n        - $ref: 'one.yaml'\n        - oneOf:\n            - $ref: 'two.yaml'\n            - properties:\n                p:\n                  items:\n                    $ref: 'three.yaml'\n",
+      "expected": ["api/one.yaml", "api/two.yaml", "api/three.yaml"]
+    },
+    {
+      "name": "a property literally named $ref is not a ref",
+      "path": "api/openapi.yaml",
+      "content": "properties:\n  $ref:\n    type: string\n",
+      "expected": []
+    },
+    {
+      "name": "anchors and aliases",
+      "path": "api/openapi.yaml",
+      "content": "base: &b { $ref: 'shared.yaml#/S' }\nuse: *b\n",
+      "expected": ["api/shared.yaml"]
+    },
+    {
+      "name": "merge keys",
+      "path": "api/openapi.yaml",
+      "content": "base: &b { $ref: 'merged.yaml' }\nuse:\n  <<: *b\n",
+      "expected": ["api/merged.yaml"]
+    },
+    {
+      "name": "percent-encoded refs are not decoded",
+      "path": "api/openapi.yaml",
+      "content": "a: { $ref: 'my%20file.yaml' }\n",
+      "expected": ["api/my%20file.yaml"]
+    },
+    {
+      "name": "duplicate keys: last one wins, the document still parses",
+      "path": "api/openapi.yaml",
+      "content": "a: { $ref: 'first.yaml' }\na: { $ref: 'second.yaml' }\n",
+      "expected": ["api/second.yaml"]
+    },
+    {
+      "name": "utf-8 byte order mark",
+      "path": "api/openapi.yaml",
+      "content": "\ufeffa: { $ref: 'bom.yaml' }\n",
+      "expected": ["api/bom.yaml"]
+    },
+    {
+      "name": "windows line endings",
+      "path": "api/openapi.yaml",
+      "content": "a:\r\n  $ref: 'crlf.yaml'\r\n",
+      "expected": ["api/crlf.yaml"]
+    },
+    {
+      "name": "invalid yaml yields no refs",
+      "path": "api/openapi.yaml",
+      "content": "a: [unclosed\n  $ref: 'x.yaml'\n",
+      "expected": []
+    },
+    {
+      "name": "a ref at the repository root",
+      "path": "openapi.yaml",
+      "content": "a: { $ref: 'schemas/a.yaml' }\n",
+      "expected": ["schemas/a.yaml"]
+    }
+  ]
+}

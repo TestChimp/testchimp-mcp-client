@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync, realpathSync, type Stats } from "node:fs";
 import path from "node:path";
 import { loadGitSyncConfig, type GitSyncConfig } from "./config.js";
+import { expandOpenapiRoots, OAS_FILE, readSpecFile, resolveRefClosure, type RefClosure } from "./openapi.js";
 import { contextFromEnv, normalizeProvider, type Env, type EventReader, type GitRunContext } from "./providers.js";
 
 /**
@@ -179,38 +180,217 @@ function underFolder(p: string, folder: string): boolean {
   return !!f && (p === f || p.startsWith(f + "/"));
 }
 
-export function collectBaseline(cfg: GitSyncConfig, cwd: string): string[] {
+/**
+ * Everything the mapped folders hold, plus each complete OpenAPI tree. `closures` maps an OpenAPI root to its
+ * reference closure (see openapi.ts); roots whose tree is incomplete are left out.
+ */
+export function collectBaseline(
+  cfg: GitSyncConfig,
+  cwd: string,
+  closures: Map<string, RefClosure> = new Map(),
+): string[] {
   const paths = new Set<string>();
   if (cfg.testsFolder) listFilesUnder(cfg.testsFolder, cwd).forEach((p) => paths.add(p));
   if (cfg.plansFolder) listFilesUnder(cfg.plansFolder, cwd).forEach((p) => paths.add(p));
-  for (const root of cfg.openapiRootPaths) {
-    const st = lstatOrNull(path.resolve(cwd, root));
-    if (st && st.isFile()) {
-      paths.add(root);
-      // Include sibling YAML/JSON under the same directory for $ref trees.
-      const parent = path.dirname(root);
-      if (parent && parent !== ".") {
-        listFilesUnder(parent, cwd)
-          .filter((p) => /\.(ya?ml|json)$/i.test(p))
-          .forEach((p) => paths.add(p));
-      }
-    } else if (st && st.isDirectory()) {
-      listFilesUnder(root, cwd).forEach((p) => paths.add(p));
-    }
+  for (const closure of closures.values()) {
+    if (closure.complete) closure.files.forEach((p) => paths.add(p));
   }
   return [...paths];
 }
 
+/** Changed paths under the tests and plans folders. OpenAPI files are selected per root by selectOpenapiFiles. */
 export function filterAllowlisted(paths: string[], cfg: GitSyncConfig): string[] {
-  return paths.filter((p) => {
-    if (underFolder(p, cfg.testsFolder) || underFolder(p, cfg.plansFolder)) return true;
-    for (const root of cfg.openapiRootPaths) {
-      const rootDir = root.replace(/\/[^/]+$/, "");
-      if (p === root || p.startsWith(root.replace(/\/+$/, "") + "/")) return true;
-      if (rootDir && (p === rootDir || p.startsWith(rootDir + "/")) && /\.(ya?ml|json)$/i.test(p)) return true;
+  return paths.filter((p) => underFolder(p, cfg.testsFolder) || underFolder(p, cfg.plansFolder));
+}
+
+/**
+ * Files of every complete OpenAPI tree that has at least one changed file (added, modified or deleted). The whole
+ * tree is sent, because the server only accepts a root together with everything it references.
+ */
+export function selectOpenapiTrees(closures: Map<string, RefClosure>, changedPaths: string[]): RefClosure[] {
+  const changed = new Set(changedPaths);
+  return [...closures.values()].filter((c) => c.complete && c.files.some((f) => changed.has(f)));
+}
+
+export function selectOpenapiFiles(closures: Map<string, RefClosure>, changedPaths: string[]): string[] {
+  return [...new Set(selectOpenapiTrees(closures, changedPaths).flatMap((c) => c.files))];
+}
+
+/** Server limits per sync request (CiGitSyncService.MAX_FILES / MAX_TOTAL_CHARS). */
+export const MAX_SYNC_FILES = 2000;
+const MAX_SYNC_CHARS = 32 * 1024 * 1024;
+
+function entrySize(entry: FileEntry): number {
+  return entry.content != null ? entry.content.length : Buffer.from(entry.contentBase64 ?? "", "base64").length;
+}
+
+/**
+ * Adds whole OpenAPI trees to `files` while the request stays within the server's limits. A tree is all or nothing
+ * (the server refuses a partial one); one that does not fit, or cannot be read, is skipped with a warning so it
+ * never makes the tests and plans in the same request fail.
+ */
+export function addOpenapiTrees(files: FileEntry[], trees: RefClosure[], cwd: string, log: Logger): void {
+  const have = new Set(files.map((f) => f.path));
+  let chars = files.reduce((n, e) => n + entrySize(e), 0);
+  for (const tree of trees) {
+    const add: FileEntry[] = [];
+    let addChars = 0;
+    let readable = true;
+    for (const p of tree.files) {
+      if (have.has(p)) continue;
+      const entry = readTextFile(p, cwd);
+      if (!entry) {
+        readable = false;
+        break;
+      }
+      add.push(entry);
+      addChars += entrySize(entry);
     }
-    return false;
-  });
+    if (!readable) {
+      log.warning(`OpenAPI ${tree.root}: skipped, a referenced file could not be read.`);
+    } else if (files.length + add.length > MAX_SYNC_FILES || chars + addChars > MAX_SYNC_CHARS) {
+      log.warning(`OpenAPI ${tree.root}: skipped, it does not fit in one sync request (limit ${MAX_SYNC_FILES} files, 32 MB).`);
+    } else {
+      for (const entry of add) {
+        files.push(entry);
+        have.add(entry.path);
+      }
+      chars += addChars;
+    }
+  }
+}
+
+/** How many follow-up rounds the server may ask for more files (each round can reveal refs of the files just added). */
+export const MAX_OPENAPI_ROUNDS = 3;
+
+interface OpenapiGap {
+  rootPath?: string;
+  missingPaths?: string[];
+}
+
+type SyncPost = (body: Record<string, unknown>) => Promise<{ status: number; json: Record<string, any> }>;
+
+/**
+ * A repo-relative path the server asked for, or null when it is not one we will read: absolute, `..` or empty
+ * segments, backslashes, or not a YAML/JSON file. The server only learns paths from specs we sent, but the client
+ * never reads anything it would not have read itself.
+ */
+export function safeRequestedPath(p: string): string | null {
+  const rel = t(p);
+  if (!rel || rel.includes("\\") || rel.startsWith("/")) return null;
+  if (rel.split("/").some((s) => !s || s === "." || s === "..")) return null;
+  return OAS_FILE.test(rel) ? rel : null;
+}
+
+/**
+ * The server is the authority on whether an OpenAPI tree is complete. When it reports `openapiGaps` (refs our parse
+ * did not find), upload the missing files together with the root's known tree and ask again, a few times at most.
+ * Tests and plans were already accepted, so nothing here fails the run: roots that cannot be completed are
+ * reported and left as the server last stored them.
+ */
+export async function resolveOpenapiGaps(args: {
+  gaps: OpenapiGap[];
+  closures: Map<string, RefClosure>;
+  post: SyncPost;
+  body: Record<string, unknown>;
+  cwd: string;
+  log: Logger;
+}): Promise<void> {
+  const { closures, post, body, cwd, log } = args;
+  let gaps = args.gaps;
+  const extra = new Map<string, Set<string>>(); // root -> extra repo paths uploaded because the server asked
+  for (let round = 1; gaps.length; round++) {
+    const trees: RefClosure[] = [];
+    for (const gap of gaps) {
+      const root = gap.rootPath ?? "";
+      const closure = closures.get(root);
+      const asked = gap.missingPaths ?? [];
+      const wanted = asked.map((m) => ({ asked: m, rel: safeRequestedPath(m) }));
+      const have = extra.get(root) ?? new Set<string>();
+      const usable = wanted.filter((w) => w.rel && !have.has(w.rel) && readSpecFile(w.rel, cwd) != null);
+      if (!closure || !usable.length) {
+        const unreadable = wanted.filter((w) => !usable.includes(w)).map((w) => w.asked);
+        log.warning(
+          `OpenAPI ${root}: not synced, the server needs ${asked.join(", ")}` +
+            (unreadable.length ? ` (cannot be read from this checkout: ${unreadable.join(", ")})` : "") +
+            ". Fix the references, then start this job manually to resync in full.",
+        );
+        continue;
+      }
+      usable.forEach((w) => have.add(w.rel as string));
+      extra.set(root, have);
+      trees.push({ root, files: [...closure.files, ...have], complete: true, problems: [] });
+    }
+    if (!trees.length) return;
+    const files: FileEntry[] = [];
+    addOpenapiTrees(files, trees, cwd, log);
+    const roots = trees.map((tree) => tree.root).filter((r) => files.some((f) => f.path === r));
+    if (!roots.length) return;
+    log.info(`OpenAPI follow-up round ${round}: roots=${roots.length} files=${files.length}`);
+    const res = await post({ ...body, baseline: false, openapiFollowup: true, openapiRootPaths: roots, files });
+    if (res.status >= 400 || res.json.accepted === false) {
+      log.warning(`OpenAPI follow-up failed HTTP ${res.status}: ${JSON.stringify(res.json)}`);
+      return;
+    }
+    gaps = (res.json.openapiGaps as OpenapiGap[] | undefined) ?? [];
+    if (round >= MAX_OPENAPI_ROUNDS && gaps.length) {
+      for (const gap of gaps) {
+        log.warning(
+          `OpenAPI ${gap.rootPath}: not synced, still missing ${(gap.missingPaths ?? []).join(", ")}. ` +
+            "Once the files exist, start this job manually (web pipeline / custom pipeline) to resync in full.",
+        );
+      }
+      return;
+    }
+  }
+}
+
+/** Concrete OpenAPI roots (globs and folders expanded) with their reference closures. Problems are logged. */
+export function resolveOpenapi(
+  cfg: GitSyncConfig,
+  cwd: string,
+  git: GitRunner,
+  log: Logger,
+): { roots: string[]; closures: Map<string, RefClosure> } {
+  const closures = new Map<string, RefClosure>();
+  if (!cfg.openapiRootPaths.length) return { roots: [], closures };
+  const roots = expandOpenapiRoots(cfg.openapiRootPaths, { cwd, git, log });
+  for (const root of roots) {
+    const closure = resolveRefClosure(root, cwd);
+    for (const problem of closure.problems) log.warning(`OpenAPI ${root}: ${problem}`);
+    if (!closure.complete) log.warning(`OpenAPI ${root}: skipped this run because its references are incomplete.`);
+    closures.set(root, closure);
+  }
+  return { roots, closures };
+}
+
+/**
+ * Path filters a CI trigger needs so a push that can change the sync runs the job: the tests and plans folders,
+ * the folders of every file an OpenAPI root references (refs can live anywhere), and the config file itself.
+ * Pure local work; used by `git-sync --print-trigger-paths` when an agent writes the workflow.
+ */
+export function listTriggerPaths(
+  configPath: string,
+  cwd: string,
+  git: GitRunner,
+  log: Logger,
+): string[] {
+  const cfg = loadGitSyncConfig(configPath, cwd);
+  const folders = new Set<string>();
+  if (cfg.testsFolder) folders.add(cfg.testsFolder);
+  if (cfg.plansFolder) folders.add(cfg.plansFolder);
+  for (const closure of resolveOpenapi(cfg, cwd, git, log).closures.values()) {
+    for (const file of closure.files) {
+      const dir = path.posix.dirname(file);
+      folders.add(dir === "." ? "" : dir);
+    }
+  }
+  const sorted = [...folders].sort();
+  // A folder under another listed folder is already covered by that folder's `/**`.
+  const top = sorted.filter((f) => f === "" || !sorted.some((o) => o !== f && o !== "" && f.startsWith(o + "/")));
+  const out = top.map((f) => (f === "" ? "*.{yaml,yml,json}" : `${f}/**`));
+  out.push(configPath.replace(/\\/g, "/"));
+  return out;
 }
 
 /** Default branch: CI provider, then git-sync.yml, then origin/HEAD, then what the server knows, then main. */
@@ -319,6 +499,8 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
   }
   const serverInfo: ServerInfo = eligibility.json;
 
+  const { roots: openapiRoots, closures: openapiClosures } = resolveOpenapi(cfg, cwd, git, log);
+
   const defaultBranch = resolveDefaultBranch(ctx, cfg, serverInfo, git);
   const isDefaultBranch = ctx.branch === defaultBranch;
 
@@ -328,7 +510,7 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     defaultBranch,
     folderPath: cfg.testsFolder,
     plansFolderPath: cfg.plansFolder,
-    openapiRootPaths: cfg.openapiRootPaths,
+    openapiRootPaths: openapiRoots,
   };
   const reg = await postJson(fetchImpl, baseUrl, "/api/ci/git/register", apiKey, registerBody);
   if (reg.status === 409) {
@@ -343,8 +525,10 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     log.warning(`Register HTTP ${reg.status}: ${JSON.stringify(reg.json)}`);
   }
 
-  let baseline = !!opts.forceBaseline;
+  if (ctx.manual && !opts.forceBaseline) log.info("Manual run: syncing the mapped folders in full.");
+  let baseline = !!opts.forceBaseline || ctx.manual;
   let pathList: string[] = [];
+  let trees: RefClosure[] = [];
   let removed: string[] = [];
   const renamedFrom: Record<string, string> = {};
   const base = baseline ? "" : pickDiffBase(ctx, serverInfo, isDefaultBranch, git);
@@ -352,8 +536,10 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
   if (!diff) {
     baseline = true;
     pathList = collectBaseline(cfg, cwd);
+    trees = [...openapiClosures.values()].filter((c) => c.complete);
   } else {
     pathList = filterAllowlisted(diff.addedOrModified, cfg);
+    trees = selectOpenapiTrees(openapiClosures, [...diff.addedOrModified, ...diff.removed]);
     removed = filterAllowlisted(diff.removed, cfg);
     for (const [neu, old] of Object.entries(diff.renamedFrom)) {
       if (pathList.includes(neu)) renamedFrom[neu] = old;
@@ -365,6 +551,7 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     const entry = readTextFile(p, cwd);
     if (entry) files.push(entry);
   }
+  addOpenapiTrees(files, trees, cwd, log);
   log.info(`Syncing baseline=${baseline} files=${files.length} removed=${removed.length} branch=${ctx.branch}`);
 
   const syncBody: Record<string, unknown> = {
@@ -377,7 +564,7 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     baseline,
     folderPath: cfg.testsFolder,
     plansFolderPath: cfg.plansFolder,
-    openapiRootPaths: cfg.openapiRootPaths,
+    openapiRootPaths: openapiRoots,
     files,
     removedPaths: removed,
     renamedFrom,
@@ -392,5 +579,17 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     throw new Error(`sync failed HTTP ${sync.status}: ${JSON.stringify(sync.json)}`);
   }
   log.info(`Sync accepted applied=${sync.json.appliedCount ?? "?"} removed=${sync.json.removedCount ?? "?"}`);
+  const gaps = (sync.json.openapiGaps as OpenapiGap[] | undefined) ?? [];
+  if (gaps.length) {
+    const { files: _files, removedPaths: _removed, renamedFrom: _renamed, ...followBody } = syncBody;
+    await resolveOpenapiGaps({
+      gaps,
+      closures: openapiClosures,
+      post: (b) => postJson(fetchImpl, baseUrl, "/api/ci/git/sync", apiKey, b),
+      body: followBody,
+      cwd,
+      log,
+    });
+  }
   return { status: "synced" };
 }
