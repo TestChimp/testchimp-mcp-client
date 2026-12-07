@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.2.0
+
+### Added
+
+- `testchimp git-sync` — CI command that syncs the mapped folders in `.testchimp/git-sync.yml` (SmartTests, plans, OpenAPI roots) to TestChimp as a CI-workflow git connection. Provider-agnostic: detects GitHub Actions, GitLab CI and Bitbucket Pipelines from their own variables, with `TESTCHIMP_GIT_*` overrides for any other CI (including self-hosted GitLab and Bitbucket via `TESTCHIMP_GIT_HOST_URL`). Needs only `TESTCHIMP_API_KEY` (a CI integration key); no project id. Exits 0 when the key is missing or a full git connection is active. Same logic as the `testchimp/restricted-git-sync` GitHub Action. Mapped paths must stay inside the repository, symlinks are never uploaded, and the command never falls back to workspace credentials or a bot binding. Needs a backend that accepts `hostUrl` on `/api/ci/git/sync`.
+- `get-git-folder-mapping` documents the new response fields `gitConnectionKind`, `defaultBranch`, `openapiRootPaths`, `registeredAtMillis`, `lastSyncAtMillis` and `lastSyncCommitSha`; `update-git-folder-mapping` documents that it answers 409 without a full git connection.
+
+Tool count stays 102 (no new MCP tools). Needs a backend with the CI-aware `get_git_folder_mapping` / `update_git_folder_mapping` and `hostUrl` on `/api/ci/git/sync` (see AwareRepo). `server.json` version is 2.2.0. Do not run `mcp-publisher` from this change.
+
 ## 2.1.0
 
 ### Added

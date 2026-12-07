@@ -192,6 +192,8 @@ export function buildCliProgram(): Command {
   program.hook("preAction", async (_root, actionCommand) => {
     const name = actionCommand.name();
     if (name === "save-binding" || name === "remove-binding" || name === "save-creds") return;
+    // CI job: only the CI integration key from TESTCHIMP_API_KEY, never a bot binding or workspace creds.
+    if (name === "git-sync") return;
     const { applyBotBinding, readBotBinding } = await import("../bots/bindingFile.js");
     const explicit = program.opts().bot as string | undefined;
     if (explicit) {
@@ -2776,6 +2778,44 @@ export function buildCliProgram(): Command {
       const projectId = String(opts.projectId).trim();
       const removed = removeProjectCredentials(projectId);
       console.log(JSON.stringify({ projectId, removed, credentialsPath: agentwatchCredentialsPath() }));
+    });
+
+  program
+    .command("git-sync")
+    .description(
+      "CI: sync the mapped folders in .testchimp/git-sync.yml to TestChimp (GitLab, Bitbucket, other CI; GitHub has an Action). " +
+        "Reads TESTCHIMP_API_KEY (a CI integration key); needs no project id. Exits 0 when the key is missing or a full git connection is active.",
+    )
+    .option("--config <path>", "Path to git-sync.yml", ".testchimp/git-sync.yml")
+    .option("--force-baseline", "Upload the full mapped folders instead of a diff")
+    .option("--provider <github|gitlab|bitbucket>", "Override the detected CI provider")
+    .option("--repository <owner/name>", "Override the detected repository path")
+    .option("--branch <name>", "Override the detected branch")
+    .option("--default-branch <name>", "Override the default branch")
+    .option("--before-sha <sha>", "Override the previous commit of the push")
+    .option("--after-sha <sha>", "Override the commit being synced")
+    .option("--host-url <url>", "Self-hosted GitLab / Bitbucket base URL")
+    .action(async (opts) => {
+      const { runGitSync } = await import("../gitSync/core.js");
+      const ingress = process.env.TESTCHIMP_INGRESS_URL?.trim();
+      const backend = process.env.TESTCHIMP_BACKEND_URL?.trim();
+      const result = await runGitSync({
+        apiKey: process.env.TESTCHIMP_API_KEY ?? "",
+        ingressUrl: ingress,
+        backendUrl: backend,
+        configPath: String(opts.config),
+        forceBaseline: Boolean(opts.forceBaseline),
+        overrides: {
+          provider: opts.provider,
+          repository: opts.repository,
+          branch: opts.branch,
+          defaultBranch: opts.defaultBranch,
+          beforeSha: opts.beforeSha,
+          afterSha: opts.afterSha,
+          hostUrl: opts.hostUrl,
+        },
+      });
+      console.log(JSON.stringify(result));
     });
 
   const workspace = program

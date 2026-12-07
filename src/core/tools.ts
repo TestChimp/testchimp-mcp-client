@@ -1896,14 +1896,15 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-git-folder-mapping",
-    description: "Return git provider, repository, mapped plans/tests folder paths, and plans branch (empty = repository default) for the project.",
+    description:
+      "Return the project's git connection state and mapping: gitConnectionKind (\"full\" = GitHub App/token, \"ci_workflow\" = synced by the CI action, \"none\"), git provider, repository, mapped plans/tests folder paths, plans branch (empty = repository default) and, for ci_workflow, defaultBranch, openapiRootPaths, registeredAtMillis (first CI heartbeat; 0 until the workflow has run), lastSyncAtMillis and lastSyncCommitSha. Older servers omit gitConnectionKind: treat that as the legacy case.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/get_git_folder_mapping", {}),
   },
   {
     kebab: "update-git-folder-mapping",
     description:
-      "Update mapped plans/tests folder paths (and optional repository / plans branch) on the platform. Agent scaffolds folders in a PR; this records platform mapping.",
+      "Update mapped plans/tests folder paths (and optional repository / plans branch) on the platform. Agent scaffolds folders in a PR; this records platform mapping. Only for projects with a full git connection (GitHub App/token). Without one the call fails with 409: write .testchimp/git-sync.yml in the repo instead (see the mapped folder monitoring procedure) and do not treat the mapping as recorded.",
     inputSchema: S.updateGitFolderMappingInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.updateGitFolderMappingInput>;
