@@ -18,7 +18,7 @@ const SERVER_NAME = pkg.mcpName?.trim() || "io.testchimp/qa";
 const WEBSITE_URL = "https://testchimp.io";
 /** Keep ≤100 chars (Server Card schema). Matches server.json. */
 const DESCRIPTION =
-  "QA platform for agents: coverage signals, in-repo test plans, verified tests and release governance.";
+  "Release evidence for its human: approved scenarios in your repo, verified tests, and a go or no-go.";
 
 function githubBrowseUrl(gitUrl: string | undefined): string | undefined {
   if (!gitUrl) return undefined;

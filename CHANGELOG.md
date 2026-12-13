@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- Registry listing copy: `server.json` description now leads with release evidence for the agent's human (100-character MCP registry limit). `package.json` description and README opening line match the longer approved line. Version stays 2.2.0 (current npm). After merge, republish with `mcp-publisher`.
+
 ## 2.2.0
 
 ### Added
