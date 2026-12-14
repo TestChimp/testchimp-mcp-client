@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.5.0
+
+### Added
+
+- `testchimp coverage doctor` checks `classesDirs` on a `jacoco-tcp` collector (for example `build/classes/kotlin/main` and `build/classes/java/main` for a Kotlin module). An entry that does not exist is a warning (`skipped class dirs that do not exist: ...`) while another entry exists, because a Kotlin-only module has no Java class directory. It is an error naming every configured dir only when none exists. The JaCoCo match check runs against the dirs that exist. `classesDir` works as before.
+- Needs `@testchimp/code-coverage` 0.4.0 or newer for Kotlin: `classesDirs` in `.testchimp/coverage.json`, report paths resolved by the declared package (a file whose folder does not match its `package` line keeps its evidence), and the JaCoCo report CLI 0.8.14 so executed Kotlin `inline` functions are credited.
+
+### Notes
+
+- `testchimp coverage collect` has no JaCoCo flow: `jacoco-tcp` is read live by the Playwright reporter (`@testchimp/playwright` 0.8.0), so `collect` skips it and needs no change for `classesDirs`.
+
 ## 2.4.0
 
 ### Added

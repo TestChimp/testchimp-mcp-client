@@ -44,6 +44,20 @@ describe("coverage collect", () => {
     assert.equal(posts[1][0], BATCH_CLOSE_PATH);
     assert.equal(posts[1][1].collectors[0].status, "CODE_COLLECTOR_OK");
   });
+  it("jacoco-tcp with classesDirs is live only: collect neither reads it nor reports it, and still collects the deferred ones", async () => {
+    const posts: [string, any][] = [];
+    const lib = fakeLib({
+      loadCodeCoverageConfig: () => ({
+        components: [
+          { name: "kt", sourceRoots: ["src/main/kotlin"], collectors: [{ type: "jacoco-tcp", endpoint: "127.0.0.1:6300", classesDirs: ["build/classes/kotlin/main", "build/classes/java/main"] }] },
+          { name: "py", sourceRoots: ["svc"], collectors: [{ type: "coverage-py", dataDir: ".testchimp/py" }] },
+        ],
+      }),
+    });
+    const r = await runCollect({ batchId: "b" }, { lib, post: async (p, b) => void posts.push([p, b]), log: () => {}, now: () => 5 });
+    assert.deepEqual(r, [{ component: "py", status: "CODE_COLLECTOR_OK", functions: 1 }]);
+    assert.ok(posts.every(([, b]) => !JSON.stringify(b).includes('"kt"')), "no evidence or close entry for the live jacoco component");
+  });
   it("reports NOT_COLLECTED when coverage.py has no data, UNRESOLVED when the commit is unknown, DIRTY on a dirty tree", async () => {
     const run = async (lib: any) => {
       const posts: any[] = [];

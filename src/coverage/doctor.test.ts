@@ -123,6 +123,46 @@ describe("coverage doctor", () => {
     assert.ok(fOk.every((x) => x.severity === "ok"), JSON.stringify(fOk));
   });
 
+  describe("jacoco-tcp classesDirs", () => {
+    const kt = (k: any) => [{ name: "kt", sourceRoots: ["src/main/kotlin"], collectors: [{ type: "jacoco-tcp", endpoint: "127.0.0.1:6300", ...k }] }];
+    const dirs = ["build/classes/kotlin/main", "build/classes/java/main"];
+    const exists = (...present: string[]) => (p: string) => present.some((d) => p === path.resolve("/repo", d));
+
+    it("jacoco-tcp classesDirs missing dir is a warning when another exists, an error naming every dir when none does", async () => {
+      const seen: string[][] = [];
+      const match = async (_ep: string, d: string | string[]) => {
+        seen.push(Array.isArray(d) ? d : [d]);
+        return { status: "ok" as const };
+      };
+      const some = await runDoctor(kt({ classesDirs: dirs }), "/repo", probes({ dirExists: exists(dirs[0]), jacocoClassesMatch: match }));
+      assert.ok(!some.some((x) => x.severity === "error"), JSON.stringify(some));
+      const warn = some.filter((x) => x.severity === "warn");
+      assert.equal(warn.length, 1, JSON.stringify(some));
+      assert.match(warn[0].message, /skipped class dirs that do not exist: build\/classes\/java\/main/);
+      assert.deepEqual(seen, [[path.resolve("/repo", dirs[0])]], "only the dirs that exist reach the JaCoCo report check");
+
+      const all = await runDoctor(kt({ classesDirs: dirs }), "/repo", probes({ dirExists: exists(...dirs), jacocoClassesMatch: match }));
+      assert.ok(all.every((x) => x.severity === "ok"), JSON.stringify(all));
+      assert.deepEqual(seen[1], dirs.map((d) => path.resolve("/repo", d)));
+
+      seen.length = 0;
+      const none = await runDoctor(kt({ classesDirs: dirs }), "/repo", probes({ dirExists: exists(), jacocoClassesMatch: match }));
+      const err = none.filter((x) => x.severity === "error");
+      assert.equal(err.length, 1, JSON.stringify(none));
+      assert.match(err[0].message, /none of the configured class dirs exists \(build\/classes\/kotlin\/main, build\/classes\/java\/main\)/);
+      assert.equal(seen.length, 0, "no report check without any class dir");
+    });
+
+    it("classesDirs alone satisfies the config check, and classesDir still behaves as before", async () => {
+      const f = await runDoctor(kt({ classesDirs: ["a"] }), "/repo", probes({ dirExists: () => true }));
+      assert.ok(!f.some((x) => /needs "endpoint"/.test(x.message)), JSON.stringify(f));
+      const neither = await runDoctor(kt({}), "/repo", probes());
+      assert.ok(neither.some((x) => x.severity === "error" && /classesDirs/.test(x.message)), JSON.stringify(neither));
+      const single = await runDoctor(kt({ classesDir: "build/classes" }), "/repo", probes({ dirExists: () => false }));
+      assert.ok(single.some((x) => x.severity === "error" && /classesDir build\/classes not found: build the project first/.test(x.message)), JSON.stringify(single));
+    });
+  });
+
   describe("go-cover", () => {
     const comp = (k: any) => [{ name: "gosvc", sourceRoots: ["svc"], collectors: [k] }];
     const live = { type: "go-cover", mode: "live", endpoint: "127.0.0.1:7777" };

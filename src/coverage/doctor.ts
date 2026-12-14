@@ -139,8 +139,9 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           break;
         case "jacoco-tcp": {
           const hasContainer = !!(k.container && k.containerClassesPath);
-          if (!k.endpoint || (!k.classesDir && !hasContainer)) {
-            add(c.name, "jacoco-tcp", "error", 'jacoco-tcp needs "endpoint" and either "classesDir" or ("container" + "containerClassesPath")');
+          const classesDirsCfg: string[] = Array.isArray(k.classesDirs) ? k.classesDirs.filter((d: unknown) => typeof d === "string" && d) : [];
+          if (!k.endpoint || (!k.classesDir && !classesDirsCfg.length && !hasContainer)) {
+            add(c.name, "jacoco-tcp", "error", 'jacoco-tcp needs "endpoint" and either "classesDir", "classesDirs" or ("container" + "containerClassesPath")');
             break;
           }
           const ok = await probes.tcpReachable(k.endpoint);
@@ -154,6 +155,7 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           );
           let hasClasses = false;
           let classesResolved = "";
+          let classDirsToCheck: string[] = [];
           if (hasContainer) {
             if (probes.containerRunning) {
               const cr = await probes.containerRunning(k.container, repoRoot);
@@ -167,6 +169,21 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
             } else {
               hasClasses = true;
             }
+          } else if (classesDirsCfg.length) {
+            // A missing entry is fine while another exists (a Kotlin-only module has no build/classes/java/main).
+            // Same wording as the Playwright reporter's log line and error.
+            const wanted: string[] = [...new Set([...(k.classesDir ? [k.classesDir as string] : []), ...classesDirsCfg])];
+            const present = wanted.filter((d) => probes.dirExists(path.resolve(repoRoot, d)));
+            const missing = wanted.filter((d) => !present.includes(d));
+            hasClasses = present.length > 0;
+            classDirsToCheck = present.map((d) => path.resolve(repoRoot, d));
+            if (!hasClasses) {
+              add(c.name, "jacoco-tcp", "error", `none of the configured class dirs exists (${wanted.join(", ")}); build before the run`);
+            } else if (missing.length) {
+              add(c.name, "jacoco-tcp", "warn", `skipped class dirs that do not exist: ${missing.join(", ")}`);
+            } else {
+              add(c.name, "jacoco-tcp", "ok", `class dirs exist (${wanted.join(", ")})`);
+            }
           } else if (k.classesDir) {
             classesResolved = path.resolve(repoRoot, k.classesDir);
             hasClasses = probes.dirExists(classesResolved);
@@ -176,7 +193,7 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
             const roots = (c.sourceRoots ?? []).map((r) => path.resolve(repoRoot, r));
             const match = await probes.jacocoClassesMatch(
               k.endpoint,
-              classesResolved ? [classesResolved] : [],
+              classDirsToCheck.length ? classDirsToCheck : classesResolved ? [classesResolved] : [],
               roots,
               hasContainer
                 ? {
@@ -192,7 +209,7 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
                 c.name,
                 "jacoco-tcp",
                 "error",
-                `${match.message}. classesDir must be the bytecode the agent instrumented (for Docker SUTs: configure "container" + "containerClassesPath": "/app/app.jar", or mount the image build output; host build/classes alone is often stale).`,
+                `${match.message}. classesDir or classesDirs must be the bytecode the agent instrumented (for Docker SUTs: configure "container" + "containerClassesPath": "/app/app.jar", or mount the image build output; host build/classes alone is often stale).`,
               );
             } else if (match.status === "error") {
               add(c.name, "jacoco-tcp", "error", match.message);
@@ -203,7 +220,7 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
                 "ok",
                 hasContainer
                   ? `container bytecode (${k.container}:${k.containerClassesPath}) matches the running agent at ${k.endpoint}`
-                  : `classesDir matches the running agent at ${k.endpoint}`,
+                  : `${classesDirsCfg.length ? "class dirs match" : "classesDir matches"} the running agent at ${k.endpoint}`,
               );
             } else if (match.status === "skip") {
               add(c.name, "jacoco-tcp", "warn", match.message);
