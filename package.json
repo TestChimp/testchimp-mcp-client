@@ -18,7 +18,9 @@
     "testchimp": "dist/bin/testchimp.js"
   },
   "files": [
-    "dist/"
+    "dist/",
+    "!dist/**/*.test.js",
+    "!dist/**/*.test.d.ts"
   ],
   "scripts": {
     "build": "tsc",
