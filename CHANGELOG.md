@@ -8,7 +8,7 @@
 - The llvm tools are looked up from the project directory, so a `rust-toolchain.toml` is honoured. `LLVM_PROFDATA` and `LLVM_COV` override the lookup, and setting only one of them is an error.
 - `testchimp coverage doctor` checks `rust-llvm-cov`: the llvm tools, the binary (on the host, or in the running container), the helper status in live mode (with a warning that the reset zeroes startup code), the graceful shutdown requirement in deferred mode, and a smoke check that converts the current profile against the binary (a mismatch of any cause is an error).
 - Report paths from another machine (a container build gives `/app/src/main.rs`) are matched to repo files by their `src/...` suffix, also when `sourceRoots` points at the `src` directory itself. This applies to the deferred collectors that share the resolver.
-- Needs the `@testchimp/code-coverage` release that adds Rust support.
+- Needs `@testchimp/code-coverage` 0.3.0 or newer for Rust.
 
 ## 2.3.0
 

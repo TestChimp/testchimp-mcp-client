@@ -9,7 +9,7 @@ import * as path from "node:path";
 
 const RUST_NAMES_FALLBACK = /^[A-Za-z0-9._-]+\.profraw$/;
 
-export const RUST_TOO_OLD = "@testchimp/code-coverage is too old for rust-llvm-cov; upgrade it to the latest release";
+export const RUST_TOO_OLD = "@testchimp/code-coverage is too old for rust-llvm-cov; upgrade to >= 0.3.0";
 
 export type RustTools = { profdata: string; cov: string };
 

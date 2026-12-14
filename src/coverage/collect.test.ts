@@ -437,7 +437,7 @@ describe("coverage collect", () => {
       const { lib } = rustLib(root, deferred, { findLlvmTools: undefined });
       const { r, logs } = await run(lib);
       assert.equal(r[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
-      assert.ok(logs.some((l) => /too old for rust-llvm-cov; upgrade/.test(l)), JSON.stringify(logs));
+      assert.ok(logs.some((l) => /too old for rust-llvm-cov; upgrade to >= 0\.3\.0/.test(l)), JSON.stringify(logs));
     });
 
     it("does not collect live rust-llvm-cov (the reporter does)", async () => {

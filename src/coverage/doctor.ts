@@ -377,7 +377,7 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           if (pairError) {
             add(c.name, "rust-llvm-cov", "error", pairError);
           } else if (!probes.llvmTools) {
-            add(c.name, "rust-llvm-cov", "error", "@testchimp/code-coverage is too old (or missing) for rust-llvm-cov: install or upgrade it to the latest release");
+            add(c.name, "rust-llvm-cov", "error", "@testchimp/code-coverage is too old (or missing) for rust-llvm-cov: install or upgrade to >= 0.3.0");
           } else {
             try {
               tools = await probes.llvmTools(repoRoot);
@@ -423,7 +423,7 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
               "the Rust server writes its profile only when it exits cleanly (graceful shutdown; SIGKILL or an unhandled SIGTERM writes nothing), and LLVM_PROFILE_FILE must point into the profile dir (for example LLVM_PROFILE_FILE=<profileDir>/%p-%m.profraw). With Playwright's webServer add gracefulShutdown: { signal: 'SIGTERM', timeout: 3000 }; then run `testchimp coverage collect --batch <id>`",
             );
           } else if (!probes.helperStatus) {
-            add(c.name, "rust-llvm-cov", "error", "@testchimp/code-coverage is too old (or missing) for rust-llvm-cov: install or upgrade it to the latest release");
+            add(c.name, "rust-llvm-cov", "error", "@testchimp/code-coverage is too old (or missing) for rust-llvm-cov: install or upgrade to >= 0.3.0");
           } else {
             try {
               const st = await probes.helperStatus(k.endpoint);
@@ -536,7 +536,7 @@ export function realProbes(cwd: string = process.cwd(), packageName: string = "@
     fileExists: (p) => fs.existsSync(p) && fs.statSync(p).isFile(),
     async llvmTools(repoRoot) {
       const lib = await loadLib();
-      if (!lib || typeof lib.findLlvmTools !== "function") throw new Error("@testchimp/code-coverage with rust-llvm-cov support is not installed: install or upgrade it to the latest release");
+      if (!lib || typeof lib.findLlvmTools !== "function") throw new Error("@testchimp/code-coverage with rust-llvm-cov support is not installed: install or upgrade to >= 0.3.0");
       // From the project directory, so a rust-toolchain.toml is honoured.
       return await lib.findLlvmTools({ env: process.env, cwd: repoRoot });
     },
