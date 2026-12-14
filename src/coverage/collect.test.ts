@@ -3,7 +3,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { describe, it } from "node:test";
-import { chunkRows, runCollect, FUNCTION_EVIDENCE_PATH, BATCH_CLOSE_PATH } from "./collect.js";
+import { chunkRows, makePathResolver, runCollect, FUNCTION_EVIDENCE_PATH, BATCH_CLOSE_PATH } from "./collect.js";
 
 const row = (n: number) => ({ executableRelLines: Array(n).fill(1), coveredRelLines: [] as number[] });
 
@@ -247,6 +247,224 @@ describe("coverage collect", () => {
       const { lib } = goLib(root, { type: "go-cover", mode: "live", endpoint: "127.0.0.1:7777" });
       const r = await runCollect({ batchId: "b" }, { lib, post: async () => undefined, log: () => {} });
       assert.deepEqual(r, []);
+    });
+  });
+
+  describe("rust-llvm-cov deferred", () => {
+    const mkRepo = (files: Record<string, string>) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "tc-rust-collect-"));
+      for (const [f, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+        fs.writeFileSync(path.join(root, f), text);
+      }
+      return root;
+    };
+    class FakeMismatch extends Error {
+      constructor(public cause: string, public llvmText: string) {
+        super(`Rust coverage profile unusable: ${cause}. llvm said: ${llvmText}`);
+        this.name = "RustProfileMismatchError";
+      }
+    }
+    const rustLib = (root: string, collector: any, over: any = {}) => {
+      const calls: any = { tools: [] as any[], convert: [] as any[], copy: [] as any[], lcovResolve: [] as any[] };
+      const lib = fakeLib({
+        GitRepo: {
+          open: async () => ({
+            root,
+            resolveCommit: async () => "c".repeat(40),
+            isDirty: async () => false,
+            lsTree: async () => new Map([["svc/src/main.rs", "b1"]]),
+          }),
+        },
+        loadCodeCoverageConfig: () => ({ components: [{ name: "rsvc", sourceRoots: ["svc/src"], collectors: [collector] }] }),
+        makeScope: () => () => ({ component: { name: "rsvc" } }),
+        RUST_SNAPSHOT_NAMES: /^[A-Za-z0-9._-]+\.profraw$/,
+        RustProfileMismatchError: FakeMismatch,
+        findLlvmTools: async (o: any) => {
+          calls.tools.push(o);
+          return { profdata: "/t/llvm-profdata", cov: "/t/llvm-cov" };
+        },
+        rustProfrawToLcov: async (profraws: string[], binary: string, workDir: string, o: any) => {
+          calls.convert.push({ profraws, binary, workDir, o, binaryExisted: fs.existsSync(binary), workDirExisted: fs.existsSync(workDir) });
+          return "SF:/build/svc/src/main.rs\nDA:3,1\nend_of_record\n";
+        },
+        parseLcov: (text: string, resolve: (p: string) => string | null) => {
+          const m = new Map();
+          const r = resolve("/build/svc/src/main.rs");
+          calls.lcovResolve.push(r);
+          if (r && /main\.rs/.test(text)) m.set(r, {});
+          return m;
+        },
+        buildEvidence: () => ({ units: [{ componentName: "rsvc", functionId: "f-rs", bodyHash: "h", executableRelLines: [3, 4], coveredRelLines: [3] }] }),
+        dockerCopyOut: async (container: string, from: string, to: string) => {
+          calls.copy.push({ container, from, to });
+          if (from.endsWith("/.")) fs.writeFileSync(path.join(to, "svc-1-2.profraw"), "p");
+          else fs.writeFileSync(to, "bin");
+        },
+        ...over,
+      });
+      return { lib, calls };
+    };
+    const deferred = { type: "rust-llvm-cov", mode: "deferred", profileDir: ".testchimp/rust", binary: "target/debug/svc" };
+    const run = async (lib: any, extra: any = {}) => {
+      const posts: [string, any][] = [];
+      const logs: string[] = [];
+      const r = await runCollect({ batchId: "b" }, { lib, post: async (p, b) => void posts.push([p, b]), log: (l) => logs.push(l), now: () => 7, cwd: "/project", ...extra });
+      return { r, posts, logs };
+    };
+
+    it("collect: rust deferred uploads", async () => {
+      const root = mkRepo({ ".testchimp/rust/svc-1-2.profraw": "p", ".testchimp/rust/notes.txt": "x", "target/debug/svc": "bin" });
+      const { lib, calls } = rustLib(root, deferred);
+      const { r, posts } = await run(lib, { env: { PATH: "/bin" } });
+      assert.deepEqual(r, [{ component: "rsvc", status: "CODE_COLLECTOR_OK", functions: 1 }]);
+      // The llvm tools are resolved by the CLI from the project directory and handed to the conversion.
+      assert.equal(calls.tools.length, 1);
+      assert.equal(calls.tools[0].cwd, "/project");
+      assert.deepEqual(calls.tools[0].env, { PATH: "/bin" });
+      assert.equal(calls.convert.length, 1);
+      const c = calls.convert[0];
+      assert.deepEqual(c.profraws, [path.join(root, ".testchimp/rust/svc-1-2.profraw")]);
+      assert.equal(c.binary, path.join(root, "target/debug/svc"));
+      assert.deepEqual(c.o.tools, { profdata: "/t/llvm-profdata", cov: "/t/llvm-cov" });
+      assert.ok(path.isAbsolute(c.workDir) && c.workDirExisted, c.workDir);
+      assert.equal(fs.existsSync(c.workDir), false, "the temp dir is removed afterwards");
+      assert.equal(calls.lcovResolve[0], "svc/src/main.rs");
+      const ev = posts.filter((x) => x[0] === FUNCTION_EVIDENCE_PATH);
+      assert.equal(ev.length, 1);
+      assert.equal(ev[0][1].evidence[0].side, "CODE_SIDE_SERVER");
+      const close = posts.find((x) => x[0] === BATCH_CLOSE_PATH)!;
+      assert.deepEqual(close[1].collectors[0], { componentName: "rsvc", collectorType: "rust-llvm-cov", status: "CODE_COLLECTOR_OK", buildSha: "c".repeat(40) });
+    });
+
+    it("copies the profile dir and the binary out of the container", async () => {
+      const root = mkRepo({});
+      const { lib, calls } = rustLib(root, { ...deferred, binary: undefined, container: "compose:api", containerBinaryPath: "/app/svc", containerProfileDir: "/prof/" });
+      const { r } = await run(lib);
+      assert.equal(r[0].status, "CODE_COLLECTOR_OK");
+      assert.deepEqual(calls.copy.map((x: any) => [x.container, x.from]), [["compose:api", "/prof/."], ["compose:api", "/app/svc"]]);
+      const c = calls.convert[0];
+      assert.ok(path.isAbsolute(c.binary) && c.binaryExisted);
+      assert.equal(c.profraws.length, 1);
+      assert.ok(path.isAbsolute(c.profraws[0]) && c.profraws[0].endsWith("svc-1-2.profraw"));
+      assert.equal(fs.existsSync(path.dirname(c.binary)), false, "the copied binary is removed with the temp dir");
+    });
+
+    it("collect: rust deferred no profraw is NOT_COLLECTED", async () => {
+      for (const files of [{ ".testchimp/rust/notes.txt": "x", "target/debug/svc": "bin" }, { "target/debug/svc": "bin" }] as Record<string, string>[]) {
+        const root = mkRepo(files);
+        const { lib, calls } = rustLib(root, deferred);
+        const { r, posts, logs } = await run(lib);
+        assert.deepEqual(r, [{ component: "rsvc", status: "CODE_COLLECTOR_NOT_COLLECTED", functions: 0 }]);
+        assert.ok(
+          logs.includes("rsvc: no .profraw files in .testchimp/rust. The server must exit cleanly (graceful shutdown, not SIGKILL) and LLVM_PROFILE_FILE must point into that folder."),
+          JSON.stringify(logs),
+        );
+        assert.equal(calls.convert.length, 0);
+        assert.equal(posts.filter((x) => x[0] === FUNCTION_EVIDENCE_PATH).length, 0);
+        assert.equal(posts.find((x) => x[0] === BATCH_CLOSE_PATH)![1].collectors[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
+      }
+    });
+
+    it("is NOT_COLLECTED with the same message when the container has no profile dir", async () => {
+      const root = mkRepo({});
+      const { lib } = rustLib(root, { ...deferred, container: "api", containerBinaryPath: "/app/svc", containerProfileDir: "/prof" }, { dockerCopyOut: async () => { throw new Error("Error: No such container:path"); } });
+      const { r, logs } = await run(lib);
+      assert.equal(r[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
+      assert.ok(logs.includes("rsvc: no .profraw files in /prof (container api). The server must exit cleanly (graceful shutdown, not SIGKILL) and LLVM_PROFILE_FILE must point into that folder."), JSON.stringify(logs));
+    });
+
+    it("passes an absolute path to llvm for a profile file whose name starts with a dash", async () => {
+      const root = mkRepo({ ".testchimp/rust/-weird-1.profraw": "p", ".testchimp/rust/a-1.profraw": "p", "target/debug/svc": "bin" });
+      const { lib, calls } = rustLib(root, deferred);
+      const { r } = await run(lib);
+      assert.equal(r[0].status, "CODE_COLLECTOR_OK");
+      assert.ok(calls.convert[0].profraws.length === 2 && calls.convert[0].profraws.every((p: string) => path.isAbsolute(p)), JSON.stringify(calls.convert[0].profraws));
+      assert.ok(calls.convert[0].profraws.some((p: string) => path.basename(p) === "-weird-1.profraw"));
+    });
+
+    it("reports a binary that does not exist as NOT_COLLECTED, without converting", async () => {
+      const root = mkRepo({ ".testchimp/rust/a-1.profraw": "p" });
+      const { lib, calls } = rustLib(root, deferred);
+      const { r, logs } = await run(lib);
+      assert.equal(r[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
+      assert.ok(logs.some((l) => /binary target\/debug\/svc does not exist; build it with -C instrument-coverage/.test(l)), JSON.stringify(logs));
+      assert.equal(calls.convert.length, 0);
+    });
+
+    it("explains each profile mismatch cause with its own message, never as zero coverage", async () => {
+      const expected: Record<string, RegExp> = {
+        "binary-mismatch": /the binary does not match the running server \(rebuild, or point "binary"\/"containerBinaryPath" at the binary that is running\)/,
+        "version-mismatch": /different rustc than the one that built the binary.*llvm said: raw profile version mismatch/,
+        "not-instrumented": /not built with -C instrument-coverage.*llvm said: no coverage data found/,
+        "no-profile": /found no usable profile to merge.*llvm said: no profile can be merged/,
+        other: /llvm could not read the coverage profile\. llvm said: boom/,
+      };
+      const text: Record<string, string> = {
+        "binary-mismatch": "Missing binary ID",
+        "version-mismatch": "raw profile version mismatch",
+        "not-instrumented": "no coverage data found",
+        "no-profile": "no profile can be merged",
+        other: "boom",
+      };
+      const seen = new Set<string>();
+      for (const cause of Object.keys(expected)) {
+        const root = mkRepo({ ".testchimp/rust/a-1.profraw": "p", "target/debug/svc": "bin" });
+        const { lib } = rustLib(root, deferred, { rustProfrawToLcov: async () => { throw new FakeMismatch(cause, text[cause]); } });
+        const { r, posts, logs } = await run(lib);
+        assert.equal(r[0].status, "CODE_COLLECTOR_NOT_COLLECTED", cause);
+        assert.equal(posts.filter((x) => x[0] === FUNCTION_EVIDENCE_PATH).length, 0);
+        const line = logs.find((l) => l.startsWith("rsvc: could not collect"));
+        assert.ok(line && expected[cause].test(line), `${cause}: ${line}`);
+        seen.add(line!);
+      }
+      assert.equal(seen.size, 5, "five distinct messages");
+    });
+
+    it("errors clearly when only one of LLVM_PROFDATA and LLVM_COV is set", async () => {
+      for (const env of [{ LLVM_PROFDATA: "/x/llvm-profdata" }, { LLVM_COV: "/x/llvm-cov" }]) {
+        const root = mkRepo({ ".testchimp/rust/a-1.profraw": "p", "target/debug/svc": "bin" });
+        const { lib, calls } = rustLib(root, deferred);
+        const { r, logs } = await run(lib, { env });
+        assert.equal(r[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
+        assert.ok(logs.some((l) => /set both LLVM_PROFDATA and LLVM_COV/.test(l)), JSON.stringify(logs));
+        assert.equal(calls.convert.length, 0);
+      }
+    });
+
+    it("says to upgrade the library when it has no rust support", async () => {
+      const root = mkRepo({ ".testchimp/rust/a-1.profraw": "p", "target/debug/svc": "bin" });
+      const { lib } = rustLib(root, deferred, { findLlvmTools: undefined });
+      const { r, logs } = await run(lib);
+      assert.equal(r[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
+      assert.ok(logs.some((l) => /too old for rust-llvm-cov; upgrade/.test(l)), JSON.stringify(logs));
+    });
+
+    it("does not collect live rust-llvm-cov (the reporter does)", async () => {
+      const root = mkRepo({});
+      const { lib } = rustLib(root, { type: "rust-llvm-cov", mode: "live", endpoint: "127.0.0.1:7777", binary: "target/debug/svc" });
+      const { r } = await run(lib);
+      assert.deepEqual(r, []);
+    });
+  });
+
+  describe("report path resolver (rust build paths)", () => {
+    const files = new Set(["api/src/main.rs", "api/src/db/mod.rs", "svc/src/lib.rs", "other/src/main.rs"]);
+    const lib = { normalizeSourcePath: () => null };
+    it("matches a build-machine path by its src suffix under a root that is the parent of src", () => {
+      const resolve = makePathResolver(lib, "/repo", ["api"], files);
+      assert.equal(resolve("/app/src/main.rs"), "api/src/main.rs");
+      assert.equal(resolve("/home/ci/build/api/src/db/mod.rs"), "api/src/db/mod.rs");
+    });
+    it("matches when the source root is itself the src directory", () => {
+      const resolve = makePathResolver(lib, "/repo", ["api/src"], files);
+      assert.equal(resolve("/app/src/main.rs"), "api/src/main.rs");
+      assert.equal(resolve("/app/src/db/mod.rs"), "api/src/db/mod.rs");
+    });
+    it("does not match by a bare file name or a path with no suffix under the roots", () => {
+      const resolve = makePathResolver(lib, "/repo", ["api/src"], files);
+      assert.equal(resolve("/elsewhere/lib.rs"), null);
+      assert.equal(resolve("/app/src/missing.rs"), null);
     });
   });
 });

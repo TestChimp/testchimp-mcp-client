@@ -200,4 +200,176 @@ describe("coverage doctor", () => {
       assert.equal(r.status, "skip");
     });
   });
+
+  describe("rust-llvm-cov", () => {
+    const comp = (k: any) => [{ name: "rsvc", sourceRoots: ["svc/src"], collectors: [k] }];
+    const live = { type: "rust-llvm-cov", mode: "live", endpoint: "127.0.0.1:7777", binary: "target/debug/svc" };
+    const deferred = { type: "rust-llvm-cov", mode: "deferred", profileDir: ".testchimp/rust", binary: "target/debug/svc" };
+    const tools = { profdata: "/t/llvm-profdata", cov: "/t/llvm-cov" };
+    const rp = (over: Partial<DoctorProbes> = {}) =>
+      probes({ env: {}, llvmTools: async () => tools, fileExists: () => true, rustProfileCheck: async () => ({ status: "none", message: "no profile yet" }), ...over });
+    const errors = (f: any[]) => f.filter((x) => x.severity === "error");
+
+    it("doctor: llvm tools missing is an error", async () => {
+      const msg = "llvm tools not found: rustup component add llvm-tools-preview (they must come from the toolchain that built the binary)";
+      const f = await runDoctor(comp(deferred), "/repo", rp({ llvmTools: async () => { throw new Error(msg); } }));
+      const e = errors(f);
+      assert.equal(e.length, 1, JSON.stringify(f));
+      assert.ok(e[0].message.includes("rustup component add llvm-tools-preview"), e[0].message);
+    });
+    it("reports the llvm tools found as ok", async () => {
+      const f = await runDoctor(comp(deferred), "/repo", rp());
+      assert.ok(f.some((x) => x.severity === "ok" && x.message.includes("/t/llvm-cov")), JSON.stringify(f));
+    });
+    it("errors when only one of LLVM_PROFDATA and LLVM_COV is set, without looking the tools up", async () => {
+      for (const [env, set, unset] of [[{ LLVM_PROFDATA: "/x/p" }, "LLVM_PROFDATA", "LLVM_COV"], [{ LLVM_COV: "/x/c" }, "LLVM_COV", "LLVM_PROFDATA"]] as const) {
+        let looked = false;
+        const f = await runDoctor(comp(deferred), "/repo", rp({ env, llvmTools: async () => { looked = true; return tools; } }));
+        const e = errors(f);
+        assert.equal(e.length, 1, JSON.stringify(f));
+        assert.ok(e[0].message.includes(`${set} is set but ${unset} is not`) && /set both/.test(e[0].message), e[0].message);
+        assert.equal(looked, false);
+      }
+    });
+    it("a library without rust support is an error telling the user to upgrade", async () => {
+      const f = await runDoctor(comp(deferred), "/repo", probes({ env: {}, fileExists: () => true }));
+      assert.ok(f.some((x) => x.severity === "error" && /code-coverage/.test(x.message) && /upgrade/i.test(x.message)), JSON.stringify(f));
+    });
+    it("doctor: rust mismatch is an error", async () => {
+      const message = "the binary does not match the running server (rebuild, or point \"binary\"/\"containerBinaryPath\" at the binary that is running)";
+      const f = await runDoctor(comp(deferred), "/repo", rp({ rustProfileCheck: async () => ({ status: "error", message }) }));
+      const e = errors(f);
+      assert.equal(e.length, 1, JSON.stringify(f));
+      assert.ok(e[0].message.includes(message), e[0].message);
+    });
+    it("a profile that converts is ok", async () => {
+      const f = await runDoctor(comp(deferred), "/repo", rp({ rustProfileCheck: async () => ({ status: "ok", message: "profile matches the binary" }) }));
+      assert.ok(f.some((x) => x.severity === "ok" && /profile matches the binary/.test(x.message)), JSON.stringify(f));
+      assert.equal(errors(f).length, 0);
+    });
+    it("skips the profile check, with no error, when there is no profile yet", async () => {
+      const f = await runDoctor(comp(deferred), "/repo", rp());
+      assert.equal(errors(f).length, 0, JSON.stringify(f));
+    });
+    it("does not run the profile check when the llvm tools are missing or the binary is", async () => {
+      let ran = 0;
+      const check = async () => { ran++; return { status: "ok" as const, message: "" }; };
+      await runDoctor(comp(deferred), "/repo", rp({ llvmTools: async () => { throw new Error("nope"); }, rustProfileCheck: check }));
+      await runDoctor(comp(deferred), "/repo", rp({ fileExists: () => false, rustProfileCheck: check }));
+      assert.equal(ran, 0);
+    });
+    it("deferred: warns about graceful shutdown and LLVM_PROFILE_FILE", async () => {
+      const f = await runDoctor(comp(deferred), "/repo", rp());
+      const w = f.find((x) => x.severity === "warn" && /graceful/i.test(x.message));
+      assert.ok(w, JSON.stringify(f));
+      assert.match(w!.message, /SIGKILL/);
+      assert.match(w!.message, /LLVM_PROFILE_FILE/);
+      assert.match(w!.message, /gracefulShutdown: \{ signal: 'SIGTERM', timeout: 3000 \}/);
+    });
+    it("a missing host binary is an error that says how to build it", async () => {
+      let seen = "";
+      const f = await runDoctor(comp(deferred), "/repo", rp({ fileExists: (p) => { seen = p; return false; } }));
+      assert.equal(seen, path.resolve("/repo", "target/debug/svc"));
+      assert.ok(f.some((x) => x.severity === "error" && /target\/debug\/svc/.test(x.message) && /instrument-coverage/.test(x.message)), JSON.stringify(f));
+    });
+    it("a container that is not running is an error", async () => {
+      const k = { ...deferred, binary: undefined, container: "compose:api", containerBinaryPath: "/app/svc" };
+      const f = await runDoctor(comp(k), "/repo", rp({ containerRunning: async () => ({ running: false, error: "nope" }) }));
+      assert.ok(f.some((x) => x.severity === "error" && /compose:api/.test(x.message)), JSON.stringify(f));
+    });
+    it("a binary path that is not in the running container is an error", async () => {
+      const k = { ...deferred, binary: undefined, container: "compose:api", containerBinaryPath: "/app/svc" };
+      let asked: any;
+      const f = await runDoctor(comp(k), "/repo", rp({ containerRunning: async () => ({ running: true }), containerPathExists: async (c, r, p) => { asked = [c, r, p]; return false; } }));
+      assert.deepEqual(asked, ["compose:api", "/repo", "/app/svc"]);
+      assert.ok(f.some((x) => x.severity === "error" && /\/app\/svc/.test(x.message) && /compose:api/.test(x.message)), JSON.stringify(f));
+    });
+    it("live: ready helper is ok and warns that the reset zeroes startup code", async () => {
+      const f = await runDoctor(comp(live), "/repo", rp({ helperStatus: async () => ({ ready: true, detail: "instrumented" }) }));
+      assert.ok(f.some((x) => x.severity === "ok" && x.message.includes("instrumented")), JSON.stringify(f));
+      assert.ok(f.some((x) => x.severity === "warn" && /main/.test(x.message) && /startup/.test(x.message)), JSON.stringify(f));
+      assert.equal(errors(f).length, 0);
+    });
+    it("live: not ready is an error carrying the helper detail verbatim", async () => {
+      const detail = "binary not built with -C instrument-coverage";
+      const f = await runDoctor(comp(live), "/repo", rp({ helperStatus: async () => ({ ready: false, detail }) }));
+      const e = errors(f);
+      assert.equal(e.length, 1);
+      assert.ok(e[0].message.includes(detail), e[0].message);
+    });
+    it("live: unreachable helper is an error", async () => {
+      const f = await runDoctor(comp(live), "/repo", rp({ helperStatus: async () => { throw new Error("cover helper at 127.0.0.1:7777 unreachable: ECONNREFUSED"); } }));
+      assert.ok(f.some((x) => x.severity === "error" && /unreachable/.test(x.message) && /TESTCHIMP_COVER_ADDR/.test(x.message)), JSON.stringify(f));
+    });
+    it("live: a missing helperStatus in the library is an error telling the user to upgrade", async () => {
+      const f = await runDoctor(comp(live), "/repo", rp());
+      assert.ok(f.some((x) => x.severity === "error" && /code-coverage/.test(x.message)), JSON.stringify(f));
+    });
+    it("errors on missing fields instead of throwing", async () => {
+      const f = await runDoctor(
+        [{ name: "r", sourceRoots: ["s"], collectors: [{ type: "rust-llvm-cov", mode: "live", binary: "b" }, { type: "rust-llvm-cov", mode: "deferred", binary: "b" }, { type: "rust-llvm-cov", mode: "deferred", profileDir: "p" }] }],
+        "/repo",
+        rp(),
+      );
+      assert.equal(errors(f).length, 3, JSON.stringify(f));
+    });
+
+    describe("profile smoke check with the real probe", () => {
+      const mkProject = (libSource: string, extra: Record<string, string> = {}) => {
+        const name = "@testchimp/doctor-rust-stub";
+        const project = fs.mkdtempSync(path.join(os.tmpdir(), "tc-doctor-rust-"));
+        const dir = path.join(project, "node_modules", name);
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, version: "0.0.0", main: "index.js" }));
+        fs.writeFileSync(path.join(dir, "index.js"), libSource);
+        for (const [f, text] of Object.entries(extra)) {
+          fs.mkdirSync(path.dirname(path.join(project, f)), { recursive: true });
+          fs.writeFileSync(path.join(project, f), text);
+        }
+        return { project, name };
+      };
+      const stub = (convert: string) => `
+        const fs = require("fs");
+        class RustProfileMismatchError extends Error { constructor(t, c) { super(t); this.name = "RustProfileMismatchError"; this.cause = c; this.llvmText = t; } }
+        exports.RustProfileMismatchError = RustProfileMismatchError;
+        exports.RUST_SNAPSHOT_NAMES = /^[A-Za-z0-9._-]+\\.profraw$/;
+        exports.findLlvmTools = async () => ({ profdata: "p", cov: "c" });
+        exports.rustProfrawToLcov = async (profraws, binary, work, o) => { ${convert} };
+      `;
+      const k = { type: "rust-llvm-cov", mode: "deferred", profileDir: ".testchimp/rust", binary: "target/debug/svc" };
+
+      it("is none when the profile dir has no .profraw", async () => {
+        const { project, name } = mkProject(stub("return '';"), { "target/debug/svc": "bin" });
+        const r = await realProbes(project, name).rustProfileCheck!(k, project, tools);
+        assert.equal(r.status, "none");
+      });
+      it("is ok when the profile converts, passing absolute names (a leading dash is safe) and the resolved tools", async () => {
+        const { project, name } = mkProject(
+          stub("if (!profraws.every((p) => require('path').isAbsolute(p))) throw new Error('relative: ' + profraws); if (!fs.existsSync(work)) throw new Error('no work dir'); if (o.tools.cov !== '/t/llvm-cov') throw new Error('tools'); return 'SF:/x\\nend_of_record\\n';"),
+          { "target/debug/svc": "bin", ".testchimp/rust/-weird-1.profraw": "p" },
+        );
+        const r = await realProbes(project, name).rustProfileCheck!(k, project, tools);
+        assert.equal(r.status, "ok", r.message);
+      });
+      it("is an error with the per-cause message on a binary mismatch", async () => {
+        const { project, name } = mkProject(stub("throw new RustProfileMismatchError('Missing binary ID', 'binary-mismatch');"), { "target/debug/svc": "bin", ".testchimp/rust/a-1.profraw": "p" });
+        const r = await realProbes(project, name).rustProfileCheck!(k, project, tools);
+        assert.equal(r.status, "error");
+        assert.match(r.message, /the binary does not match the running server \(rebuild, or point "binary"\/"containerBinaryPath" at the binary that is running\)/);
+      });
+      it("is an error that names the toolchain when llvm-cov has no --check-binary-ids", async () => {
+        const { project, name } = mkProject(stub("throw new RustProfileMismatchError(\"Unknown command line argument '--check-binary-ids'\", 'other');"), { "target/debug/svc": "bin", ".testchimp/rust/a-1.profraw": "p" });
+        const r = await realProbes(project, name).rustProfileCheck!(k, project, tools);
+        assert.equal(r.status, "error");
+        assert.match(r.message, /--check-binary-ids/);
+        assert.match(r.message, /newer Rust toolchain/);
+        assert.match(r.message, /Unknown command line argument/);
+      });
+      it("llvmTools resolves with the project directory and the probe env", async () => {
+        const { project, name } = mkProject(`exports.findLlvmTools = async (o) => ({ profdata: o.cwd, cov: String(o.env.MARK) });`);
+        const t = await realProbes(project, name).llvmTools!(project);
+        assert.equal(t.profdata, project);
+      });
+    });
+  });
 });

@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { loadScanner } from "./scanner.js";
+import { llvmEnvPairError, requireRustLib, stageRustBinary, stageRustProfiles, rustProfilesToLcov, type RustTools } from "./rust.js";
 
 export interface DoctorComponent {
   name: string;
@@ -65,6 +66,20 @@ export interface DoctorProbes {
   helperStatus?(endpoint: string): Promise<{ ready: boolean; detail: string }>;
   /** Optional (go-cover): true when a `go.mod` is at, under or above one of the component's source roots. */
   goModExists?(repoRoot: string, sourceRoots: string[]): boolean;
+  /** The process environment the Rust checks read (`LLVM_PROFDATA`, `LLVM_COV`). Defaults to `process.env`. */
+  env?: NodeJS.ProcessEnv;
+  /** Optional (rust-llvm-cov): the llvm tools as the collector will resolve them from the project directory; rejects with the rustup message. Absent when the library predates rust-llvm-cov. */
+  llvmTools?(repoRoot: string): Promise<{ profdata: string; cov: string }>;
+  /** Optional (rust-llvm-cov): true when a file exists on the host. */
+  fileExists?(p: string): boolean;
+  /** Optional (rust-llvm-cov): true when `containerPath` exists in the running container. */
+  containerPathExists?(selector: string, repoRoot: string, containerPath: string): Promise<boolean>;
+  /**
+   * Optional (rust-llvm-cov): the smoke check. Converts the current profile (deferred: the `*.profraw` files of the
+   * profile dir; live: a read-only helper snapshot) with `--check-binary-ids`. `none` means there is no profile yet,
+   * `skip` that it could not be checked, `error` carries the per-cause message.
+   */
+  rustProfileCheck?(k: any, repoRoot: string, tools: { profdata: string; cov: string }): Promise<{ status: "ok" | "none" | "skip" | "error"; message: string }>;
 }
 
 export type Severity = "ok" | "warn" | "error";
@@ -341,6 +356,98 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           }
           break;
         }
+        case "rust-llvm-cov": {
+          const mode: "live" | "deferred" = k.mode === "deferred" ? "deferred" : "live";
+          const hasContainer = !!(k.container && k.containerBinaryPath);
+          if (mode === "deferred" && !k.profileDir) {
+            add(c.name, "rust-llvm-cov", "error", 'rust-llvm-cov mode "deferred" needs "profileDir"');
+            break;
+          }
+          if (mode === "live" && !k.endpoint) {
+            add(c.name, "rust-llvm-cov", "error", 'rust-llvm-cov mode "live" needs "endpoint"');
+            break;
+          }
+          if (!k.binary && !hasContainer) {
+            add(c.name, "rust-llvm-cov", "error", 'rust-llvm-cov needs "binary", or "container" together with "containerBinaryPath"');
+            break;
+          }
+          // The llvm tools: both overrides or neither, then whatever the toolchain that rustc resolves from the project provides.
+          let tools: { profdata: string; cov: string } | null = null;
+          const pairError = llvmEnvPairError(probes.env ?? process.env);
+          if (pairError) {
+            add(c.name, "rust-llvm-cov", "error", pairError);
+          } else if (!probes.llvmTools) {
+            add(c.name, "rust-llvm-cov", "error", "@testchimp/code-coverage is too old (or missing) for rust-llvm-cov: install or upgrade it to the latest release");
+          } else {
+            try {
+              tools = await probes.llvmTools(repoRoot);
+              add(c.name, "rust-llvm-cov", "ok", `llvm tools found (${tools.cov}); they must come from the toolchain that built the binary`);
+            } catch (e) {
+              add(c.name, "rust-llvm-cov", "error", (e as Error).message);
+            }
+          }
+          // The binary: on the host, or in the running container.
+          let binaryOk = false;
+          if (hasContainer) {
+            const cr = probes.containerRunning ? await probes.containerRunning(k.container, repoRoot) : { running: true as boolean, error: undefined as string | undefined };
+            if (!cr.running) {
+              add(c.name, "rust-llvm-cov", "error", `container ${k.container} is not running (${cr.error ?? "start the stack first"})`);
+            } else {
+              add(c.name, "rust-llvm-cov", "ok", `container ${k.container} is running`);
+              const there = probes.containerPathExists ? await probes.containerPathExists(k.container, repoRoot, k.containerBinaryPath) : true;
+              binaryOk = there;
+              add(
+                c.name,
+                "rust-llvm-cov",
+                there ? "ok" : "error",
+                there
+                  ? `binary ${k.containerBinaryPath} found in container ${k.container}`
+                  : `binary ${k.containerBinaryPath} not found in container ${k.container}: point "containerBinaryPath" at the instrumented binary the container runs`,
+              );
+            }
+          } else {
+            const abs = path.resolve(repoRoot, k.binary);
+            binaryOk = probes.fileExists ? probes.fileExists(abs) : true;
+            add(
+              c.name,
+              "rust-llvm-cov",
+              binaryOk ? "ok" : "error",
+              binaryOk ? `binary ${k.binary} exists` : `binary ${k.binary} not found: build it with RUSTFLAGS="-C instrument-coverage" before the run`,
+            );
+          }
+          if (mode === "deferred") {
+            add(
+              c.name,
+              "rust-llvm-cov",
+              "warn",
+              "the Rust server writes its profile only when it exits cleanly (graceful shutdown; SIGKILL or an unhandled SIGTERM writes nothing), and LLVM_PROFILE_FILE must point into the profile dir (for example LLVM_PROFILE_FILE=<profileDir>/%p-%m.profraw). With Playwright's webServer add gracefulShutdown: { signal: 'SIGTERM', timeout: 3000 }; then run `testchimp coverage collect --batch <id>`",
+            );
+          } else if (!probes.helperStatus) {
+            add(c.name, "rust-llvm-cov", "error", "@testchimp/code-coverage is too old (or missing) for rust-llvm-cov: install or upgrade it to the latest release");
+          } else {
+            try {
+              const st = await probes.helperStatus(k.endpoint);
+              add(c.name, "rust-llvm-cov", st.ready ? "ok" : "error", st.ready ? `cover helper ready at ${k.endpoint}: ${st.detail}` : `cover helper at ${k.endpoint} is not ready: ${st.detail}`);
+              add(c.name, "rust-llvm-cov", "warn", "live mode resets the counters at the start of a batch, which also zeroes startup code (main, runtime setup, initialisers): those never count as covered for the batch. Use deferred mode if startup code must count");
+            } catch (e) {
+              add(
+                c.name,
+                "rust-llvm-cov",
+                "error",
+                `no cover helper at ${k.endpoint} (${(e as Error).message}): add the testchimp-cover crate to the server, build with RUSTFLAGS="-C instrument-coverage", and start it with TESTCHIMP_COVER_ADDR=${k.endpoint} (in Docker bind 0.0.0.0, set TESTCHIMP_COVER_ALLOW_NONLOOPBACK=1 and publish 127.0.0.1:<port>)`,
+              );
+            }
+          }
+          // Smoke check: a profile that does not belong to the binary reads as zero coverage unless llvm checks the binary ids.
+          if (tools && binaryOk && probes.rustProfileCheck) {
+            const res = await probes.rustProfileCheck(k, repoRoot, tools);
+            if (res.status === "ok") add(c.name, "rust-llvm-cov", "ok", res.message);
+            else if (res.status === "error") add(c.name, "rust-llvm-cov", "error", res.message);
+            else if (res.status === "skip") add(c.name, "rust-llvm-cov", "warn", res.message);
+            else add(c.name, "rust-llvm-cov", "ok", res.message);
+          }
+          break;
+        }
         default:
           add(c.name, String(k.type), "error", `unknown collector type ${k.type}`);
       }
@@ -420,11 +527,67 @@ export function realProbes(cwd: string = process.cwd(), packageName: string = "@
     dirExists: (p) => fs.existsSync(p) && fs.statSync(p).isDirectory(),
     async helperStatus(endpoint) {
       const lib = await loadLib();
-      if (!lib || typeof lib.helperStatus !== "function") throw new Error("@testchimp/code-coverage with go-cover support is not installed");
+      if (!lib || typeof lib.helperStatus !== "function") throw new Error("@testchimp/code-coverage with go-cover or rust-llvm-cov support is not installed");
       const st = await lib.helperStatus(endpoint);
       return { ready: !!st.ready, detail: String(st.detail ?? "") };
     },
     goModExists: (repoRoot, sourceRoots) => goModNear(repoRoot, sourceRoots),
+    env: process.env,
+    fileExists: (p) => fs.existsSync(p) && fs.statSync(p).isFile(),
+    async llvmTools(repoRoot) {
+      const lib = await loadLib();
+      if (!lib || typeof lib.findLlvmTools !== "function") throw new Error("@testchimp/code-coverage with rust-llvm-cov support is not installed: install or upgrade it to the latest release");
+      // From the project directory, so a rust-toolchain.toml is honoured.
+      return await lib.findLlvmTools({ env: process.env, cwd: repoRoot });
+    },
+    async containerPathExists(selector, repoRoot, containerPath) {
+      const lib = await loadLib();
+      if (!lib || typeof lib.dockerCopyOut !== "function") return true;
+      // `docker cp` works in images without a shell (distroless), unlike `docker exec test -e`.
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tc-rust-doctor-path-"));
+      try {
+        await lib.dockerCopyOut(selector, containerPath, path.join(tmp, "probe"), { cwd: repoRoot });
+        return true;
+      } catch {
+        return false;
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
+    async rustProfileCheck(k, repoRoot, tools: RustTools) {
+      const lib = await loadLib();
+      try {
+        requireRustLib(lib, !!(k.container && (k.containerBinaryPath || k.containerProfileDir)), ["rustProfrawToLcov"]);
+      } catch (e) {
+        return { status: "skip", message: (e as Error).message };
+      }
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "tc-rust-doctor-"));
+      try {
+        let profraws: string[];
+        if (k.mode === "deferred") {
+          profraws = (await stageRustProfiles(lib, repoRoot, k, tmp, () => {})).profraws;
+          if (!profraws.length) return { status: "none", message: `no .profraw files in ${k.profileDir} yet: nothing to check until a run has written one (the server must exit cleanly)` };
+        } else {
+          // Read-only: the snapshot never resets the counters, so a running batch is not disturbed.
+          if (typeof lib.helperSnapshot !== "function" || !lib.RUST_SNAPSHOT_NAMES) return { status: "skip", message: "upgrade @testchimp/code-coverage to check a live profile against the binary" };
+          const dir = path.resolve(tmp, "snapshot");
+          try {
+            await lib.helperSnapshot(k.endpoint, dir, lib.RUST_SNAPSHOT_NAMES);
+          } catch (e) {
+            return { status: "skip", message: `could not take a snapshot from ${k.endpoint} to check against the binary (${(e as Error).message})` };
+          }
+          profraws = fs.readdirSync(dir).filter((f) => lib.RUST_SNAPSHOT_NAMES.test(f)).sort().map((f) => path.join(dir, f));
+          if (!profraws.length) return { status: "none", message: `the helper at ${k.endpoint} returned no profile yet: nothing to check` };
+        }
+        const binary = await stageRustBinary(lib, repoRoot, k, tmp);
+        await rustProfilesToLcov(lib, profraws, binary, tools, tmp);
+        return { status: "ok", message: `the profile matches the binary (llvm --check-binary-ids passed)` };
+      } catch (e) {
+        return { status: "error", message: `the profile does not convert: ${((e as Error) ?? new Error(String(e))).message}` };
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+    },
     async hasCommand(cmd, args = ["--version"]) {
       const { execFile } = await import("node:child_process");
       return await new Promise<boolean>((resolve) => execFile(cmd, args.length ? args.concat(args[0] === "-m" ? ["--version"] : []) : ["--version"], { timeout: 5000 }, (e) => resolve(!e)));

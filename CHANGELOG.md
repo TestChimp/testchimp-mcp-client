@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.4.0
+
+### Added
+
+- `rust-llvm-cov` code coverage collector, deferred and live. `testchimp coverage collect --batch <id>` now also finishes deferred `rust-llvm-cov` collectors: it reads the `*.profraw` files from `profileDir`, or copies them out of the container with `container` and `containerProfileDir`, takes the binary from `binary` or copies it out of the container (`containerBinaryPath`), converts them with `llvm-profdata` and `llvm-cov export --check-binary-ids`, and uploads function evidence. A directory with no `.profraw` files is reported as `CODE_COLLECTOR_NOT_COLLECTED` with a reminder that the server must exit cleanly (graceful shutdown, not SIGKILL) and `LLVM_PROFILE_FILE` must point into that folder, never as zero coverage. A profile that does not belong to the binary is reported with its cause (a rebuilt binary, llvm tools from another rustc, a build without `-C instrument-coverage`, an empty profile, or a toolchain too old for `--check-binary-ids`). Live `rust-llvm-cov` collectors are read by the Playwright reporter, so `collect` skips them.
+- The llvm tools are looked up from the project directory, so a `rust-toolchain.toml` is honoured. `LLVM_PROFDATA` and `LLVM_COV` override the lookup, and setting only one of them is an error.
+- `testchimp coverage doctor` checks `rust-llvm-cov`: the llvm tools, the binary (on the host, or in the running container), the helper status in live mode (with a warning that the reset zeroes startup code), the graceful shutdown requirement in deferred mode, and a smoke check that converts the current profile against the binary (a mismatch of any cause is an error).
+- Report paths from another machine (a container build gives `/app/src/main.rs`) are matched to repo files by their `src/...` suffix, also when `sourceRoots` points at the `src` directory itself. This applies to the deferred collectors that share the resolver.
+- Needs the `@testchimp/code-coverage` release that adds Rust support.
+
 ## 2.3.0
 
 ### Added

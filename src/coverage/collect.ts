@@ -1,12 +1,13 @@
 /**
  * `testchimp coverage collect --batch <id>`: finishes the deferred collectors (`coverage.py`, deferred
- * `dotnet-coverage` and deferred `go-cover`). Those servers write their coverage data on clean exit (for example `docker compose stop` /
+ * `dotnet-coverage`, deferred `go-cover` and deferred `rust-llvm-cov`). Those servers write their coverage data on clean exit (for example `docker compose stop` /
  * SIGTERM), so the reporter leaves them PENDING; this reads the data, remaps container paths via `pathMap`, builds
  * function evidence at the build commit, uploads it and closes the collectors for the batch.
  */
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { llvmEnvPairError, requireRustLib, stageRustBinary, stageRustProfiles, rustProfilesToLcov } from "./rust.js";
 
 export const FUNCTION_EVIDENCE_PATH = "/api/ingest_code_function_evidence";
 export const BATCH_CLOSE_PATH = "/api/coverage/batch_close";
@@ -18,6 +19,8 @@ export interface CollectDeps {
   post(path: string, body: unknown): Promise<unknown>;
   log(line: string): void;
   env?: NodeJS.ProcessEnv;
+  /** The project directory (default: the process cwd). The Rust llvm tools are looked up from here so a rust-toolchain.toml is honoured. */
+  cwd?: string;
   now?: () => number;
 }
 
@@ -51,7 +54,7 @@ function mergeMaps(lib: any, compMap?: Record<string, string>, collMap?: Record<
   return { ...(compMap ?? {}), ...(collMap ?? {}) };
 }
 
-function makePathResolver(
+export function makePathResolver(
   lib: any,
   repoRoot: string,
   roots: string[],
@@ -76,6 +79,14 @@ function makePathResolver(
       for (const r of roots) {
         const cand = [r.replace(/\/+$/, ""), suffix].filter(Boolean).join("/");
         if (files.has(cand)) return cand;
+        // A root that is itself the `src` directory (sourceRoots: ["api/src"]) while the report path is `/app/src/main.rs`:
+        // the suffix starts with the root's own last segment, so look beside it, not under it.
+        const trimmed = r.replace(/\/+$/, "");
+        const last = trimmed.slice(trimmed.lastIndexOf("/") + 1);
+        if (last && parts[i] === last && i < parts.length - 1) {
+          const beside = [trimmed.slice(0, Math.max(0, trimmed.length - last.length)).replace(/\/+$/, ""), suffix].filter(Boolean).join("/");
+          if (files.has(beside)) return beside;
+        }
       }
     }
     return null;
@@ -87,6 +98,8 @@ function isDeferredCollector(k: any): boolean {
   if (k?.type === "dotnet-coverage" && k?.mode === "deferred") return true;
   // Live go-cover is read by the Playwright reporter through the helper; only deferred needs this command.
   if (k?.type === "go-cover" && k?.mode === "deferred") return true;
+  // Live rust-llvm-cov is read by the Playwright reporter through the helper; only deferred needs this command.
+  if (k?.type === "rust-llvm-cov" && k?.mode === "deferred") return true;
   return false;
 }
 
@@ -226,6 +239,24 @@ export async function runCollect(
           const mods = lib.readGoModules(files, (p: string) => goMods.get(p) ?? null);
           const text: string = await lib.goCovdataTextfmt(path.join(tmp, "go-in"), path.join(tmp, "profile.txt"));
           cov = lib.parseGoCoverProfile(text, lib.makeGoImportPathResolver(mods, files));
+        } else if (collectorType === "rust-llvm-cov") {
+          const hasContainer = !!(k.container && k.containerBinaryPath);
+          requireRustLib(lib, hasContainer || !!(k.container && k.containerProfileDir));
+          const staged = await stageRustProfiles(lib, repo.root, k, tmp, (l) => log(`${comp.name}: ${l}`));
+          if (staged.profraws.length === 0) {
+            // Rust writes nothing at startup, so an empty directory is an unclean exit, a server that never ran or an
+            // uninstrumented build: "not collected", never "nothing ran".
+            log(`${comp.name}: no .profraw files in ${staged.where}. The server must exit cleanly (graceful shutdown, not SIGKILL) and LLVM_PROFILE_FILE must point into that folder.`);
+            await done("CODE_COLLECTOR_NOT_COLLECTED", 0, sha);
+            continue;
+          }
+          const pairError = llvmEnvPairError(env);
+          if (pairError) throw new Error(pairError);
+          // The llvm tools must come from the toolchain that built the binary: look them up from the project directory.
+          const tools = await lib.findLlvmTools({ env, cwd: deps.cwd ?? process.cwd() });
+          const binary = await stageRustBinary(lib, repo.root, k, tmp);
+          const lcov = await rustProfilesToLcov(lib, staged.profraws, binary, tools, tmp);
+          cov = lib.parseLcov(lcov, resolve);
         } else if (collectorType === "coverage-py") {
           const fmt: "json" | "xml" = k.reportFormat === "xml" ? "xml" : "json";
           const reportText = await lib.coveragePyReport(
@@ -293,6 +324,6 @@ export async function runCollect(
       }
     }
   }
-  if (!results.length) log("No deferred collectors (coverage-py, deferred dotnet-coverage or deferred go-cover) in .testchimp/coverage.json; nothing to collect.");
+  if (!results.length) log("No deferred collectors (coverage-py, deferred dotnet-coverage, deferred go-cover or deferred rust-llvm-cov) in .testchimp/coverage.json; nothing to collect.");
   return results;
 }
