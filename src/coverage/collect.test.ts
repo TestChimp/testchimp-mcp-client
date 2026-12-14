@@ -243,6 +243,21 @@ describe("coverage collect", () => {
       }
     });
 
+    it("is NOT_COLLECTED, with the same message, when only covmeta files exist (a SIGKILLed server wrote no counters)", async () => {
+      const root = mkRepo({ ".testchimp/go/covmeta.abc": "m", ".testchimp/go/notes.txt": "x" });
+      const { lib, calls } = goLib(root, { type: "go-cover", mode: "deferred", coverDir: ".testchimp/go" });
+      const posts: [string, any][] = [];
+      const logs: string[] = [];
+      const r = await runCollect({ batchId: "b" }, { lib, post: async (p, b) => void posts.push([p, b]), log: (l) => logs.push(l) });
+      assert.deepEqual(r, [{ component: "gosvc", status: "CODE_COLLECTOR_NOT_COLLECTED", functions: 0 }]);
+      assert.ok(
+        logs.includes("gosvc: no Go coverage data in .testchimp/go. The server must exit cleanly (handle SIGTERM and return from main) before collecting."),
+        JSON.stringify(logs),
+      );
+      assert.equal(calls.textfmt.length, 0);
+      assert.equal(posts.filter((x) => x[0] === FUNCTION_EVIDENCE_PATH).length, 0);
+    });
+
     it("is NOT_COLLECTED, with the same message, when the container has no cover dir", async () => {
       const root = mkRepo({});
       const { lib } = goLib(

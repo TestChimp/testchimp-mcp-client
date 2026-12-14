@@ -66,6 +66,8 @@ export interface DoctorProbes {
   helperStatus?(endpoint: string): Promise<{ ready: boolean; detail: string }>;
   /** Optional (go-cover): true when a `go.mod` is at, under or above one of the component's source roots. */
   goModExists?(repoRoot: string, sourceRoots: string[]): boolean;
+  /** Optional (go-cover deferred): names of the files in the host cover dir (empty when it is missing). */
+  goCoverFiles?(repoRoot: string, coverDir: string): string[];
   /** The process environment the Rust checks read (`LLVM_PROFDATA`, `LLVM_COV`). Defaults to `process.env`. */
   env?: NodeJS.ProcessEnv;
   /** Optional (rust-llvm-cov): the llvm tools as the collector will resolve them from the project directory; rejects with the rustup message. Absent when the library predates rust-llvm-cov. */
@@ -335,6 +337,17 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
               hasGo ? "ok" : "error",
               hasGo ? "go toolchain found (needed for go tool covdata)" : "go toolchain not found: go tool covdata converts the coverage data, so install Go (1.20 or newer) on the machine that runs `testchimp coverage collect`",
             );
+            if (!k.container && probes.goCoverFiles) {
+              const files = probes.goCoverFiles(repoRoot, k.coverDir);
+              if (files.some((f) => /^covmeta\./.test(f)) && !files.some((f) => /^covcounters\./.test(f))) {
+                add(
+                  c.name,
+                  "go-cover",
+                  "warn",
+                  `${k.coverDir} has covmeta files but no covcounters files: the Go server was killed (SIGKILL) before it exited cleanly, so nothing would be collected. Handle SIGTERM and return from main, then run the tests again`,
+                );
+              }
+            }
             add(
               c.name,
               "go-cover",
@@ -549,6 +562,13 @@ export function realProbes(cwd: string = process.cwd(), packageName: string = "@
       return { ready: !!st.ready, detail: String(st.detail ?? "") };
     },
     goModExists: (repoRoot, sourceRoots) => goModNear(repoRoot, sourceRoots),
+    goCoverFiles(repoRoot, coverDir) {
+      try {
+        return fs.readdirSync(path.resolve(repoRoot, coverDir));
+      } catch {
+        return [];
+      }
+    },
     env: process.env,
     fileExists: (p) => fs.existsSync(p) && fs.statSync(p).isFile(),
     async llvmTools(repoRoot) {

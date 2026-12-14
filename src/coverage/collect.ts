@@ -107,7 +107,7 @@ const GO_NAMES_FALLBACK = /^cov(meta|counters)\.[A-Za-z0-9._-]+$/;
 
 /**
  * Copies the Go coverage data files (covmeta.* and covcounters.*) of a deferred go-cover collector into `dest`,
- * from the container when one is configured and from `coverDir` otherwise. Returns how many files were copied
+ * from the container when one is configured and from `coverDir` otherwise. Returns how many covcounters files were copied (covmeta alone is not data)
  * and where they were looked for (for the log line); a directory that is missing or unreadable counts as empty.
  */
 async function stageGoCoverData(lib: any, repoRoot: string, k: any, dest: string, log: (l: string) => void): Promise<{ count: number; where: string }> {
@@ -143,7 +143,8 @@ async function stageGoCoverData(lib: any, repoRoot: string, k: any, dest: string
     const from = path.join(source, f);
     if (!names.test(f) || !fs.statSync(from).isFile()) continue;
     fs.copyFileSync(from, path.join(dest, f));
-    count++;
+    // Only counters count as data: covmeta alone (a server killed before a clean exit) converts to every block at 0.
+    if (f.startsWith("covcounters.")) count++;
   }
   return { count, where };
 }

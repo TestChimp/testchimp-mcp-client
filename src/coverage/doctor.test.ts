@@ -201,6 +201,16 @@ describe("coverage doctor", () => {
       assert.match(w!.message, /gracefulShutdown: \{ signal: 'SIGTERM', timeout: 3000 \}/);
       assert.ok(!f.some((x) => x.severity === "error"));
     });
+    it("deferred: warns when the cover dir holds covmeta files but no covcounters", async () => {
+      const seen: any[] = [];
+      const f = await runDoctor(comp(deferred), "/repo", probes({ goModExists: () => true, hasCommand: async (c) => c === "go", goCoverFiles: (root, dir) => { seen.push([root, dir]); return ["covmeta.abc"]; } }));
+      assert.deepEqual(seen, [["/repo", ".testchimp/go"]]);
+      assert.ok(f.some((x) => x.severity === "warn" && /covmeta/.test(x.message) && /covcounters/.test(x.message) && /SIGKILL/.test(x.message)), JSON.stringify(f));
+      const ok = await runDoctor(comp(deferred), "/repo", probes({ goModExists: () => true, hasCommand: async (c) => c === "go", goCoverFiles: () => ["covmeta.abc", "covcounters.abc.1.2"] }));
+      assert.ok(!ok.some((x) => /covcounters/.test(x.message)), JSON.stringify(ok));
+      const empty = await runDoctor(comp(deferred), "/repo", probes({ goModExists: () => true, hasCommand: async (c) => c === "go", goCoverFiles: () => [] }));
+      assert.ok(!empty.some((x) => /covcounters/.test(x.message)), JSON.stringify(empty));
+    });
     it("deferred: missing go is an error", async () => {
       const f = await runDoctor(comp(deferred), "/repo", probes({ goModExists: () => true, hasCommand: async () => false }));
       assert.ok(f.some((x) => x.severity === "error" && /go/.test(x.message)), JSON.stringify(f));
