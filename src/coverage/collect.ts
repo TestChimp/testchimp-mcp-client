@@ -1,6 +1,6 @@
 /**
- * `testchimp coverage collect --batch <id>`: finishes the deferred collectors (`coverage.py` and deferred
- * `dotnet-coverage`). Those servers write their coverage data on clean exit (for example `docker compose stop` /
+ * `testchimp coverage collect --batch <id>`: finishes the deferred collectors (`coverage.py`, deferred
+ * `dotnet-coverage` and deferred `go-cover`). Those servers write their coverage data on clean exit (for example `docker compose stop` /
  * SIGTERM), so the reporter leaves them PENDING; this reads the data, remaps container paths via `pathMap`, builds
  * function evidence at the build commit, uploads it and closes the collectors for the batch.
  */
@@ -85,7 +85,77 @@ function makePathResolver(
 function isDeferredCollector(k: any): boolean {
   if (k?.type === "coverage-py") return true;
   if (k?.type === "dotnet-coverage" && k?.mode === "deferred") return true;
+  // Live go-cover is read by the Playwright reporter through the helper; only deferred needs this command.
+  if (k?.type === "go-cover" && k?.mode === "deferred") return true;
   return false;
+}
+
+const GO_NAMES_FALLBACK = /^cov(meta|counters)\.[A-Za-z0-9._-]+$/;
+
+/**
+ * Copies the Go coverage data files (covmeta.* and covcounters.*) of a deferred go-cover collector into `dest`,
+ * from the container when one is configured and from `coverDir` otherwise. Returns how many files were copied
+ * and where they were looked for (for the log line); a directory that is missing or unreadable counts as empty.
+ */
+async function stageGoCoverData(lib: any, repoRoot: string, k: any, dest: string, log: (l: string) => void): Promise<{ count: number; where: string }> {
+  const names: RegExp = lib.GO_SNAPSHOT_NAMES ?? GO_NAMES_FALLBACK;
+  let source: string;
+  let where: string;
+  if (k.container && k.containerCoverDir) {
+    if (typeof lib.dockerCopyOut !== "function") {
+      throw new Error("@testchimp/code-coverage is too old for go-cover; upgrade to >= 0.2.0");
+    }
+    source = path.join(dest, "..", "container");
+    fs.mkdirSync(source, { recursive: true });
+    where = `${k.containerCoverDir} (container ${k.container})`;
+    try {
+      // "<dir>/." copies the directory's contents into `source` whether or not `source` exists.
+      await lib.dockerCopyOut(k.container, `${String(k.containerCoverDir).replace(/\/+$/, "")}/.`, source, { cwd: repoRoot });
+    } catch (e) {
+      log(`could not copy ${k.containerCoverDir} out of container ${k.container} (${(e as Error).message}).`);
+    }
+  } else {
+    source = path.resolve(repoRoot, k.coverDir);
+    where = k.coverDir;
+  }
+  let count = 0;
+  let entries: string[] = [];
+  try {
+    entries = fs.readdirSync(source);
+  } catch {
+    /* missing directory */
+  }
+  fs.mkdirSync(dest, { recursive: true });
+  for (const f of entries) {
+    const from = path.join(source, f);
+    if (!names.test(f) || !fs.statSync(from).isFile()) continue;
+    fs.copyFileSync(from, path.join(dest, f));
+    count++;
+  }
+  return { count, where };
+}
+
+/** Text of every go.mod in the tree at the build commit; falls back to the working tree when the repo cannot read blobs. */
+async function readGoModTexts(repo: any, tree: Map<string, string>): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const wanted = [...tree].filter(([p]) => p === "go.mod" || p.endsWith("/go.mod"));
+  if (!wanted.length) return out;
+  if (typeof repo.readBlobs === "function") {
+    const blobs: Map<string, string> = await repo.readBlobs(wanted.map(([, sha]) => sha));
+    for (const [p, sha] of wanted) {
+      const text = blobs.get(sha);
+      if (text != null) out.set(p, text);
+    }
+    return out;
+  }
+  for (const [p] of wanted) {
+    try {
+      out.set(p, fs.readFileSync(path.resolve(repo.root, p), "utf8"));
+    } catch {
+      /* unreadable go.mod: skipped */
+    }
+  }
+  return out;
 }
 
 export async function runCollect(
@@ -140,7 +210,23 @@ export async function runCollect(
         const resolve = makePathResolver(lib, repo.root, comp.sourceRoots as string[], files, pathMap);
 
         let cov: Map<string, any>;
-        if (collectorType === "coverage-py") {
+        if (collectorType === "go-cover") {
+          for (const fn of ["goCovdataTextfmt", "readGoModules", "makeGoImportPathResolver", "parseGoCoverProfile"]) {
+            if (typeof lib[fn] !== "function") throw new Error("@testchimp/code-coverage is too old for go-cover; upgrade to >= 0.2.0");
+          }
+          const staged = await stageGoCoverData(lib, repo.root, k, path.join(tmp, "go-in"), (l) => log(`${comp.name}: ${l}`));
+          if (staged.count === 0) {
+            // A Go server killed without a clean exit writes no counters: that is "not collected", never "nothing ran".
+            log(`${comp.name}: no Go coverage data in ${staged.where}. The server must exit cleanly (handle SIGTERM and return from main) before collecting.`);
+            await done("CODE_COLLECTOR_NOT_COLLECTED", 0, sha);
+            continue;
+          }
+          // go.mod as of the build commit, so module paths match the tree the evidence is attributed to.
+          const goMods = await readGoModTexts(repo, tree);
+          const mods = lib.readGoModules(files, (p: string) => goMods.get(p) ?? null);
+          const text: string = await lib.goCovdataTextfmt(path.join(tmp, "go-in"), path.join(tmp, "profile.txt"));
+          cov = lib.parseGoCoverProfile(text, lib.makeGoImportPathResolver(mods, files));
+        } else if (collectorType === "coverage-py") {
           const fmt: "json" | "xml" = k.reportFormat === "xml" ? "xml" : "json";
           const reportText = await lib.coveragePyReport(
             path.resolve(repo.root, k.dataDir),
@@ -207,6 +293,6 @@ export async function runCollect(
       }
     }
   }
-  if (!results.length) log("No deferred collectors (coverage-py or deferred dotnet-coverage) in .testchimp/coverage.json; nothing to collect.");
+  if (!results.length) log("No deferred collectors (coverage-py, deferred dotnet-coverage or deferred go-cover) in .testchimp/coverage.json; nothing to collect.");
   return results;
 }

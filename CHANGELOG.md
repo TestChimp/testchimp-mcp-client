@@ -1,10 +1,16 @@
 # Changelog
 
-## Unreleased
+## 2.3.0
+
+### Added
+
+- `go-cover` code coverage collector, deferred and live. `testchimp coverage collect --batch <id>` now also finishes deferred `go-cover` collectors: it reads the Go coverage data (`covmeta.*` and `covcounters.*`) from `coverDir`, or copies it out of the container with `container` and `containerCoverDir`, converts it with `go tool covdata textfmt` and uploads function evidence. A directory with no coverage data is reported as `CODE_COLLECTOR_NOT_COLLECTED` with a reminder that the server must exit cleanly (handle SIGTERM and return from main), never as zero coverage. Live `go-cover` collectors are read by the Playwright reporter, so `collect` skips them.
+- `testchimp coverage doctor` checks `go-cover`. Live mode reads the helper's status endpoint and reports its `ready` and `detail` as they are, warns on a non-atomic covermode, and notes that `init()` and server startup code are zeroed by the reset. Deferred mode checks that `go` is installed and warns about graceful shutdown (Playwright `webServer.gracefulShutdown: { signal: 'SIGTERM', timeout: 3000 }`). Both check that a `go.mod` exists for the component.
+- Needs `@testchimp/code-coverage` 0.2.0 or newer for Go.
 
 ### Changed
 
-- Registry listing copy: `server.json` description now leads with release evidence for the agent's human (100-character MCP registry limit). `package.json` description and README opening line match the longer approved line. Version stays 2.2.0 (current npm). After merge, republish with `mcp-publisher`.
+- Registry listing copy: `server.json` description now leads with release evidence for the agent's human (100-character MCP registry limit). `package.json` description and README opening line match the longer approved line.
 
 ## 2.2.0
 

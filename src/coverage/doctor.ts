@@ -60,6 +60,10 @@ export interface DoctorProbes {
   containerRunning?(selector: string, repoRoot: string): Promise<{ running: boolean; id?: string; error?: string }>;
   /** Optional: check whether a command exists inside a running container (`docker exec <id> <cmd> ...`). */
   containerHasCommand?(selector: string, repoRoot: string, cmd: string, args?: string[]): Promise<boolean>;
+  /** Optional (go-cover live): the cover helper's status (`GET /testchimp/cover/status`); rejects when unreachable. Absent when the library predates go-cover. */
+  helperStatus?(endpoint: string): Promise<{ ready: boolean; detail: string }>;
+  /** Optional (go-cover): true when a `go.mod` is at, under or above one of the component's source roots. */
+  goModExists?(repoRoot: string, sourceRoots: string[]): boolean;
 }
 
 export type Severity = "ok" | "warn" | "error";
@@ -272,6 +276,70 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           }
           break;
         }
+        case "go-cover": {
+          const mode: "live" | "deferred" = k.mode === "deferred" ? "deferred" : "live";
+          if (probes.goModExists && !probes.goModExists(repoRoot, c.sourceRoots ?? [])) {
+            add(c.name, "go-cover", "error", `no go.mod found under the source roots [${(c.sourceRoots ?? []).join(", ")}]: the Go module path is how profile paths map to repo files, so add the component's real source roots`);
+          }
+          if (mode === "deferred") {
+            if (!k.coverDir) {
+              add(c.name, "go-cover", "error", 'go-cover mode "deferred" needs "coverDir"');
+              break;
+            }
+            if (k.container && k.containerCoverDir && probes.containerRunning) {
+              const cr = await probes.containerRunning(k.container, repoRoot);
+              add(
+                c.name,
+                "go-cover",
+                cr.running ? "ok" : "error",
+                cr.running ? `container ${k.container} is running` : `container ${k.container} is not running (${cr.error ?? "start the stack first"})`,
+              );
+            }
+            const hasGo = await probes.hasCommand("go", ["version"]);
+            add(
+              c.name,
+              "go-cover",
+              hasGo ? "ok" : "error",
+              hasGo ? "go toolchain found (needed for go tool covdata)" : "go toolchain not found: go tool covdata converts the coverage data, so install Go (1.20 or newer) on the machine that runs `testchimp coverage collect`",
+            );
+            add(
+              c.name,
+              "go-cover",
+              "warn",
+              "the Go server writes its coverage only on a clean exit: handle SIGTERM and return from main, and set GOCOVERDIR to the cover dir. With Playwright's webServer add gracefulShutdown: { signal: 'SIGTERM', timeout: 3000 }; then run `testchimp coverage collect --batch <id>`",
+            );
+            break;
+          }
+          if (!k.endpoint) {
+            add(c.name, "go-cover", "error", 'go-cover mode "live" needs "endpoint"');
+            break;
+          }
+          if (!probes.helperStatus) {
+            add(c.name, "go-cover", "error", "@testchimp/code-coverage is too old (or missing) for go-cover: install or upgrade to >= 0.2.0");
+            break;
+          }
+          try {
+            const st = await probes.helperStatus(k.endpoint);
+            if (st.ready) {
+              add(c.name, "go-cover", "ok", `cover helper ready at ${k.endpoint}: ${st.detail}`);
+            } else {
+              add(c.name, "go-cover", "error", `cover helper at ${k.endpoint} is not ready: ${st.detail}`);
+            }
+            const mode = /covermode=(?!atomic\b)([A-Za-z0-9_()]+)/i.exec(st.detail ?? "");
+            if (mode) {
+              add(c.name, "go-cover", "warn", `the binary reports covermode ${mode[1]}: live mode needs -covermode=atomic, because the helper cannot reset counters in any other mode. Rebuild with go build -cover -covermode=atomic -coverpkg=<module>/...`);
+            }
+            add(c.name, "go-cover", "warn", "live mode resets the counters at the start of a batch, which also zeroes init() and server startup code: those never count as covered for the batch");
+          } catch (e) {
+            add(
+              c.name,
+              "go-cover",
+              "error",
+              `no cover helper at ${k.endpoint} (${(e as Error).message}): import github.com/TestChimp/testchimp-go-cover in the server, build with -cover -covermode=atomic, and start it with TESTCHIMP_COVER_ADDR=${k.endpoint} (in Docker bind 0.0.0.0, set TESTCHIMP_COVER_ALLOW_NONLOOPBACK=1 and publish 127.0.0.1:<port>)`,
+            );
+          }
+          break;
+        }
         default:
           add(c.name, String(k.type), "error", `unknown collector type ${k.type}`);
       }
@@ -286,6 +354,34 @@ function underAnyRoot(repoRelPath: string, sourceRoots: string[]): boolean {
     const clean = r.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
     if (!clean) return true;
     if (repoRelPath === clean || repoRelPath.startsWith(clean + "/")) return true;
+  }
+  return false;
+}
+
+const GO_MOD_SKIP = new Set(["node_modules", "vendor", ".git", "testdata"]);
+
+/** True when a go.mod sits in a source root, under it (depth-limited, skipping vendor and node_modules), or in a parent up to the repo root. */
+function goModNear(repoRoot: string, sourceRoots: string[]): boolean {
+  const root = path.resolve(repoRoot);
+  const roots = sourceRoots.length ? sourceRoots : [""];
+  const below = (dir: string, depth: number): boolean => {
+    if (fs.existsSync(path.join(dir, "go.mod"))) return true;
+    if (depth <= 0) return false;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return false;
+    }
+    return entries.some((e) => e.isDirectory() && !GO_MOD_SKIP.has(e.name) && !e.name.startsWith(".") && below(path.join(dir, e.name), depth - 1));
+  };
+  for (const r of roots) {
+    const start = path.resolve(root, r);
+    if (below(start, 4)) return true;
+    for (let d = path.dirname(start); d.startsWith(root) && d !== path.dirname(d); d = path.dirname(d)) {
+      if (fs.existsSync(path.join(d, "go.mod"))) return true;
+      if (d === root) break;
+    }
   }
   return false;
 }
@@ -321,6 +417,13 @@ export function realProbes(): DoctorProbes {
       });
     },
     dirExists: (p) => fs.existsSync(p) && fs.statSync(p).isDirectory(),
+    async helperStatus(endpoint) {
+      const lib = await loadLib();
+      if (!lib || typeof lib.helperStatus !== "function") throw new Error("@testchimp/code-coverage with go-cover support is not installed");
+      const st = await lib.helperStatus(endpoint);
+      return { ready: !!st.ready, detail: String(st.detail ?? "") };
+    },
+    goModExists: (repoRoot, sourceRoots) => goModNear(repoRoot, sourceRoots),
     async hasCommand(cmd, args = ["--version"]) {
       const { execFile } = await import("node:child_process");
       return await new Promise<boolean>((resolve) => execFile(cmd, args.length ? args.concat(args[0] === "-m" ? ["--version"] : []) : ["--version"], { timeout: 5000 }, (e) => resolve(!e)));

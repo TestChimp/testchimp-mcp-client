@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, it } from "node:test";
 import { chunkRows, runCollect, FUNCTION_EVIDENCE_PATH, BATCH_CLOSE_PATH } from "./collect.js";
 
@@ -129,5 +132,121 @@ describe("coverage collect", () => {
     assert.equal(pyOptsReceived.container, "compose:ml");
     const closeCollectors = posts.filter((x) => x[0] === BATCH_CLOSE_PATH).map((x) => x[1].collectors[0].collectorType);
     assert.deepEqual(closeCollectors, ["coverage-py", "dotnet-coverage"]);
+  });
+
+  describe("go-cover deferred", () => {
+    const mkRepo = (files: Record<string, string>) => {
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "tc-go-collect-"));
+      for (const [f, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+        fs.writeFileSync(path.join(root, f), text);
+      }
+      return root;
+    };
+    const goLib = (root: string, collector: any, over: any = {}) => {
+      const calls: any = { textfmt: [] as any[], copy: [] as any[] };
+      const lib = fakeLib({
+        GitRepo: {
+          open: async () => ({
+            root,
+            resolveCommit: async () => "c".repeat(40),
+            isDirty: async () => false,
+            lsTree: async () => new Map([["svc/main.go", "b1"], ["svc/go.mod", "b2"]]),
+          }),
+        },
+        loadCodeCoverageConfig: () => ({ components: [{ name: "gosvc", sourceRoots: ["svc"], collectors: [collector] }] }),
+        makeScope: () => () => ({ component: { name: "gosvc" } }),
+        GO_SNAPSHOT_NAMES: /^cov(meta|counters)\.[A-Za-z0-9._-]+$/,
+        goCovdataTextfmt: async (dir: string, out: string) => {
+          calls.textfmt.push({ dir, files: fs.readdirSync(dir).sort(), out });
+          return "mode: atomic\nexample.com/svc/main.go:3.1,4.2 1 1\n";
+        },
+        readGoModules: () => [{ dir: "svc", module: "example.com/svc" }],
+        makeGoImportPathResolver: () => (p: string) => (p === "example.com/svc/main.go" ? "svc/main.go" : null),
+        parseGoCoverProfile: (text: string, resolve: (p: string) => string | null) => {
+          const m = new Map();
+          if (resolve("example.com/svc/main.go") && /main\.go/.test(text)) m.set("svc/main.go", {});
+          return m;
+        },
+        buildEvidence: () => ({ units: [{ componentName: "gosvc", functionId: "f-go", bodyHash: "h", executableRelLines: [3, 4], coveredRelLines: [3] }] }),
+        dockerCopyOut: async (container: string, from: string, to: string) => {
+          calls.copy.push({ container, from, to });
+          fs.writeFileSync(path.join(to, "covmeta.abc"), "m");
+          fs.writeFileSync(path.join(to, "covcounters.abc.1.2"), "c");
+        },
+        ...over,
+      });
+      return { lib, calls };
+    };
+
+    it("uploads SERVER evidence from the cover dir, ignoring files that are not coverage data", async () => {
+      const root = mkRepo({
+        ".testchimp/go/covmeta.abc": "m",
+        ".testchimp/go/covcounters.abc.1.2": "c",
+        ".testchimp/go/notes.txt": "x",
+      });
+      const { lib, calls } = goLib(root, { type: "go-cover", mode: "deferred", coverDir: ".testchimp/go" });
+      const posts: [string, any][] = [];
+      const logs: string[] = [];
+      const r = await runCollect({ batchId: "b" }, { lib, post: async (p, b) => void posts.push([p, b]), log: (l) => logs.push(l), now: () => 7 });
+      assert.deepEqual(r, [{ component: "gosvc", status: "CODE_COLLECTOR_OK", functions: 1 }]);
+      assert.deepEqual(calls.textfmt[0].files, ["covcounters.abc.1.2", "covmeta.abc"]);
+      const ev = posts.filter((x) => x[0] === FUNCTION_EVIDENCE_PATH);
+      assert.equal(ev.length, 1);
+      assert.equal(ev[0][1].evidence[0].side, "CODE_SIDE_SERVER");
+      const close = posts.find((x) => x[0] === BATCH_CLOSE_PATH)!;
+      assert.deepEqual(close[1].collectors[0], { componentName: "gosvc", collectorType: "go-cover", status: "CODE_COLLECTOR_OK", buildSha: "c".repeat(40) });
+    });
+
+    it("copies the cover dir out of a container before converting it", async () => {
+      const root = mkRepo({});
+      const { lib, calls } = goLib(root, { type: "go-cover", mode: "deferred", coverDir: ".testchimp/go", container: "compose:api", containerCoverDir: "/cov" });
+      const posts: [string, any][] = [];
+      const r = await runCollect({ batchId: "b" }, { lib, post: async (p, b) => void posts.push([p, b]), log: () => {} });
+      assert.equal(r[0].status, "CODE_COLLECTOR_OK");
+      assert.equal(calls.copy.length, 1);
+      assert.equal(calls.copy[0].container, "compose:api");
+      assert.equal(calls.copy[0].from, "/cov/.");
+      assert.deepEqual(calls.textfmt[0].files, ["covcounters.abc.1.2", "covmeta.abc"]);
+      assert.equal(posts.filter((x) => x[0] === FUNCTION_EVIDENCE_PATH).length, 1);
+    });
+
+    it("is NOT_COLLECTED, with the graceful shutdown message, when the dir is empty or missing", async () => {
+      for (const files of [{ ".testchimp/go/notes.txt": "x" }, {}] as Record<string, string>[]) {
+        const root = mkRepo(files);
+        const { lib, calls } = goLib(root, { type: "go-cover", mode: "deferred", coverDir: ".testchimp/go" });
+        const posts: [string, any][] = [];
+        const logs: string[] = [];
+        const r = await runCollect({ batchId: "b" }, { lib, post: async (p, b) => void posts.push([p, b]), log: (l) => logs.push(l) });
+        assert.deepEqual(r, [{ component: "gosvc", status: "CODE_COLLECTOR_NOT_COLLECTED", functions: 0 }]);
+        assert.ok(
+          logs.includes("gosvc: no Go coverage data in .testchimp/go. The server must exit cleanly (handle SIGTERM and return from main) before collecting."),
+          JSON.stringify(logs),
+        );
+        assert.equal(calls.textfmt.length, 0);
+        assert.equal(posts.filter((x) => x[0] === FUNCTION_EVIDENCE_PATH).length, 0);
+        assert.equal(posts.find((x) => x[0] === BATCH_CLOSE_PATH)![1].collectors[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
+      }
+    });
+
+    it("is NOT_COLLECTED, with the same message, when the container has no cover dir", async () => {
+      const root = mkRepo({});
+      const { lib } = goLib(
+        root,
+        { type: "go-cover", mode: "deferred", coverDir: ".testchimp/go", container: "api", containerCoverDir: "/cov" },
+        { dockerCopyOut: async () => { throw new Error("Error: No such container:path"); } },
+      );
+      const logs: string[] = [];
+      const r = await runCollect({ batchId: "b" }, { lib, post: async () => undefined, log: (l) => logs.push(l) });
+      assert.equal(r[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
+      assert.ok(logs.some((l) => l === "gosvc: no Go coverage data in /cov (container api). The server must exit cleanly (handle SIGTERM and return from main) before collecting."), JSON.stringify(logs));
+    });
+
+    it("does not collect live go-cover (the reporter does)", async () => {
+      const root = mkRepo({});
+      const { lib } = goLib(root, { type: "go-cover", mode: "live", endpoint: "127.0.0.1:7777" });
+      const r = await runCollect({ batchId: "b" }, { lib, post: async () => undefined, log: () => {} });
+      assert.deepEqual(r, []);
+    });
   });
 });

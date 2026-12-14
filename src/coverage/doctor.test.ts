@@ -119,4 +119,62 @@ describe("coverage doctor", () => {
     );
     assert.ok(fOk.every((x) => x.severity === "ok"), JSON.stringify(fOk));
   });
+
+  describe("go-cover", () => {
+    const comp = (k: any) => [{ name: "gosvc", sourceRoots: ["svc"], collectors: [k] }];
+    const live = { type: "go-cover", mode: "live", endpoint: "127.0.0.1:7777" };
+    const deferred = { type: "go-cover", mode: "deferred", coverDir: ".testchimp/go" };
+
+    it("live: ready helper is ok and notes that init and startup code is zeroed", async () => {
+      const f = await runDoctor(comp(live), "/repo", probes({ goModExists: () => true, helperStatus: async () => ({ ready: true, detail: "covermode=atomic; meta hash abc" }) }));
+      assert.ok(f.some((x) => x.severity === "ok" && x.message.includes("covermode=atomic; meta hash abc")), JSON.stringify(f));
+      assert.ok(f.some((x) => x.severity === "warn" && /init\(\)/.test(x.message) && /startup/.test(x.message)), JSON.stringify(f));
+      assert.ok(!f.some((x) => x.severity === "error"));
+    });
+    it("live: not ready is an error carrying the helper detail verbatim", async () => {
+      const detail = "binary not built with -cover";
+      const f = await runDoctor(comp(live), "/repo", probes({ goModExists: () => true, helperStatus: async () => ({ ready: false, detail }) }));
+      const e = f.filter((x) => x.severity === "error");
+      assert.equal(e.length, 1);
+      assert.ok(e[0].message.includes(detail), e[0].message);
+    });
+    it("live: unreachable helper is an error", async () => {
+      const f = await runDoctor(comp(live), "/repo", probes({ goModExists: () => true, helperStatus: async () => { throw new Error("cover helper at 127.0.0.1:7777 unreachable: ECONNREFUSED"); } }));
+      assert.ok(f.some((x) => x.severity === "error" && /unreachable/.test(x.message) && /TESTCHIMP_COVER_ADDR/.test(x.message)), JSON.stringify(f));
+    });
+    it("live: warns when the covermode is not atomic", async () => {
+      const f = await runDoctor(comp(live), "/repo", probes({ goModExists: () => true, helperStatus: async () => ({ ready: true, detail: "covermode=set; meta hash abc" }) }));
+      assert.ok(f.some((x) => x.severity === "warn" && /atomic/.test(x.message)), JSON.stringify(f));
+    });
+    it("live: a missing helperStatus in the library is an error telling the user to upgrade", async () => {
+      const f = await runDoctor(comp(live), "/repo", probes({ goModExists: () => true }));
+      assert.ok(f.some((x) => x.severity === "error" && /code-coverage/.test(x.message)), JSON.stringify(f));
+    });
+    it("deferred: go found is ok and warns about graceful shutdown", async () => {
+      const f = await runDoctor(comp(deferred), "/repo", probes({ goModExists: () => true, hasCommand: async (c) => c === "go" }));
+      assert.ok(f.some((x) => x.severity === "ok" && /go toolchain/i.test(x.message)), JSON.stringify(f));
+      const w = f.find((x) => x.severity === "warn" && /SIGTERM/.test(x.message));
+      assert.ok(w, JSON.stringify(f));
+      assert.match(w!.message, /gracefulShutdown: \{ signal: 'SIGTERM', timeout: 3000 \}/);
+      assert.ok(!f.some((x) => x.severity === "error"));
+    });
+    it("deferred: missing go is an error", async () => {
+      const f = await runDoctor(comp(deferred), "/repo", probes({ goModExists: () => true, hasCommand: async () => false }));
+      assert.ok(f.some((x) => x.severity === "error" && /go/.test(x.message)), JSON.stringify(f));
+    });
+    it("deferred: a container that is not running is an error", async () => {
+      const f = await runDoctor(comp({ ...deferred, container: "compose:api", containerCoverDir: "/cov" }), "/repo", probes({ goModExists: () => true, containerRunning: async () => ({ running: false, error: "nope" }) }));
+      assert.ok(f.some((x) => x.severity === "error" && /compose:api/.test(x.message)), JSON.stringify(f));
+    });
+    it("errors when no go.mod is found for the component", async () => {
+      let seen: any;
+      const f = await runDoctor(comp(live), "/repo", probes({ goModExists: (root, roots) => { seen = [root, roots]; return false; }, helperStatus: async () => ({ ready: true, detail: "covermode=atomic" }) }));
+      assert.deepEqual(seen, ["/repo", ["svc"]]);
+      assert.ok(f.some((x) => x.severity === "error" && /go\.mod/.test(x.message)), JSON.stringify(f));
+    });
+    it("errors on missing fields instead of throwing", async () => {
+      const f = await runDoctor([{ name: "g", sourceRoots: ["s"], collectors: [{ type: "go-cover", mode: "live" }, { type: "go-cover", mode: "deferred" }] }], "/repo", probes({ goModExists: () => true }));
+      assert.equal(f.filter((x) => x.severity === "error").length, 2);
+    });
+  });
 });
