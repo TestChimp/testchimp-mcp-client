@@ -2196,7 +2196,7 @@ export function buildCliProgram(): Command {
     .action(async (opts) => {
       const { root, config } = await loadCoverageConfig(opts.config);
       if (!config) throw new Error("No .testchimp/coverage.json found. Run /testchimp setup code-coverage.");
-      const findings = await runDoctor(config.components, root, realProbes());
+      const findings = await runDoctor(config.components, root, realProbes(root));
       if (opts.json) console.log(JSON.stringify(findings, null, 2));
       else for (const f of findings) console.log(`${f.severity === "ok" ? "ok   " : f.severity === "warn" ? "warn " : "ERROR"} ${f.component} [${f.collector}] ${f.message}`);
       if (findings.some((f) => f.severity === "error")) process.exitCode = 1;

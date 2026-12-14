@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { runDoctor, type DoctorProbes } from "./doctor.js";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { realProbes, runDoctor, type DoctorProbes } from "./doctor.js";
 
 const probes = (over: Partial<DoctorProbes> = {}): DoctorProbes => ({
   inspectorReachable: async () => true,
@@ -175,6 +178,26 @@ describe("coverage doctor", () => {
     it("errors on missing fields instead of throwing", async () => {
       const f = await runDoctor([{ name: "g", sourceRoots: ["s"], collectors: [{ type: "go-cover", mode: "live" }, { type: "go-cover", mode: "deferred" }] }], "/repo", probes({ goModExists: () => true }));
       assert.equal(f.filter((x) => x.severity === "error").length, 2);
+    });
+  });
+
+  describe("library loader", () => {
+    it("finds the library installed only under the project directory", async () => {
+      const name = "@testchimp/doctor-loader-stub";
+      const project = fs.mkdtempSync(path.join(os.tmpdir(), "tc-doctor-lib-"));
+      const dir = path.join(project, "node_modules", name);
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name, version: "0.0.0", main: "index.js" }));
+      fs.writeFileSync(path.join(dir, "index.js"), 'exports.helperStatus = async (e) => ({ ready: true, detail: "stub " + e });\n');
+      const found = await realProbes(project, name).helperStatus!("127.0.0.1:1");
+      assert.deepEqual(found, { ready: true, detail: "stub 127.0.0.1:1" });
+    });
+    it("keeps the skip behaviour when the library is nowhere", async () => {
+      const project = fs.mkdtempSync(path.join(os.tmpdir(), "tc-doctor-nolib-"));
+      const p = realProbes(project, "@testchimp/doctor-missing-stub");
+      await assert.rejects(() => p.helperStatus!("127.0.0.1:1"), /not installed/);
+      const r = await p.nodeInspectorPathsMatch!("127.0.0.1:1", { repoRoot: project, sourceRoots: [] });
+      assert.equal(r.status, "skip");
     });
   });
 });

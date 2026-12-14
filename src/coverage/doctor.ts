@@ -6,6 +6,7 @@
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
+import { loadScanner } from "./scanner.js";
 
 export interface DoctorComponent {
   name: string;
@@ -386,11 +387,11 @@ function goModNear(repoRoot: string, sourceRoots: string[]): boolean {
   return false;
 }
 
-export function realProbes(): DoctorProbes {
+/** `cwd` is the project (repo root): under npx the CLI sits in npx's cache, so the library is also looked up from there. */
+export function realProbes(cwd: string = process.cwd(), packageName: string = "@testchimp/code-coverage"): DoctorProbes {
   const loadLib = async (): Promise<any | null> => {
     try {
-      const optionalPackage = "@testchimp/code-coverage";
-      return await import(optionalPackage);
+      return await loadScanner(cwd, packageName);
     } catch {
       return null;
     }
