@@ -231,6 +231,11 @@ describe("CLI story id and number flags", () => {
     assert.ok(optionFlags(program, "get-code-coverage").includes("--states <csv>"));
     assert.ok(optionFlags(program, "get-code-coverage").includes("--scope <changed|all>"));
     assert.ok(optionFlags(program, "get-release-code-coverage").includes("--states <csv>"));
+    const runBatch = coverage.commands.find((c) => c.name() === "run-batch");
+    assert.ok(runBatch, "missing coverage run-batch");
+    const runFlags = runBatch.options.map((o) => o.flags);
+    assert.ok(runFlags.includes("--layer <e2e|unit|integration>"));
+    assert.ok(runFlags.includes("--release <label>"));
   });
 
   it("errors on a bad --story-ordinal-ids instead of dropping it", async () => {

@@ -11,6 +11,7 @@ import { runReleaseScan } from "../coverage/releaseScan.js";
 import { commitBefore, scanChangeSet, loadCoverageConfig, loadScanner } from "../coverage/scanner.js";
 import { realProbes, runDoctor } from "../coverage/doctor.js";
 import { runCollect } from "../coverage/collect.js";
+import { runBatch, type CoverageLayer } from "../coverage/runBatch.js";
 import { PACKAGE_VERSION } from "../core/version.js";
 import {
   addReleaseLabelOption,
@@ -2186,6 +2187,50 @@ export function buildCliProgram(): Command {
       );
       for (const r of results) console.log(`${r.component}: ${r.status}${r.functions ? ` (${r.functions} functions)` : ""}`);
       if (results.some((r) => r.status !== "CODE_COLLECTOR_OK")) process.exitCode = 1;
+    });
+
+  coverage
+    .command("run-batch")
+    .description(
+      "Open a coverage batch (not an execution / SmartTest batch), run a command, then collect deferred evidence and close. " +
+        "Use for unit/integration suites: testchimp coverage run-batch --layer unit --release <label> -- ./gradlew test",
+    )
+    .requiredOption("--layer <e2e|unit|integration>", "coverage layer for this batch")
+    .option("--release <label>", "optional release label so the batch attributes without a named-test-run mapping")
+    .option("--config <path>", "coverage config (default .testchimp/coverage.json)")
+    .option("--environment <name>", "environment tag on the coverage batch")
+    .option("--shared", "mark the environment shared (do not reset counters)")
+    .allowUnknownOption(true)
+    .action(async (opts) => {
+      const layerRaw = String(opts.layer || "").trim().toLowerCase();
+      if (layerRaw !== "e2e" && layerRaw !== "unit" && layerRaw !== "integration") {
+        throw new Error("--layer must be e2e, unit or integration");
+      }
+      const dash = process.argv.indexOf("--");
+      const command = dash >= 0 ? process.argv.slice(dash + 1) : [];
+      if (!command.length) throw new Error("a command is required after --");
+      const lib = await loadScanner();
+      const result = await runBatch(
+        {
+          layer: layerRaw as CoverageLayer,
+          release: opts.release ? String(opts.release).trim() : undefined,
+          configPath: opts.config,
+          command,
+          environment: opts.environment,
+          shared: Boolean(opts.shared),
+        },
+        { lib, post: withGrowthPlanMessage(postIngress), log: (l) => console.error(l) },
+      );
+      console.log(
+        JSON.stringify({
+          batchId: result.batchId,
+          layer: result.layer,
+          release: result.release,
+          exitCode: result.exitCode,
+          deferredCollected: result.deferredCollected,
+        }),
+      );
+      if (result.exitCode !== 0) process.exitCode = result.exitCode;
     });
 
   coverage

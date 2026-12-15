@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.0
+
+### Added
+
+- `testchimp coverage run-batch --layer unit|integration|e2e [--release <label>] -- <cmd>` — opens a **coverage** batch only (not an execution / SmartTest batch), runs the command, finishes deferred collectors, and closes the batch. Passes `layer` and optional `release` on `POST /api/coverage/batch_open`. Use for unit or integration suites after create-release policy sets `code_coverage_unit_batch` / `code_coverage_unit_command`. Deferred collectors that already closed OK are not overwritten on the final close. Needs a backend that accepts `CodeCoverageBatchOpenRequest.layer` / `.release` (dual E2E / non-E2E derived state).
+
+### Notes
+
+- Tool count unchanged (CLI-only command; no new MCP tools). `server.json` version is 2.6.0. Do not run `mcp-publisher` from this change.
+
 ## 2.5.0
 
 ### Added
