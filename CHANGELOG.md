@@ -1,6 +1,6 @@
 # Changelog
 
-## 2.6.0
+## 2.5.1
 
 ### Added
 
@@ -8,7 +8,7 @@
 
 ### Notes
 
-- Tool count unchanged (CLI-only command; no new MCP tools). `server.json` version is 2.6.0. Do not run `mcp-publisher` from this change.
+- Tool count unchanged (CLI-only command; no new MCP tools). `server.json` version is 2.5.1. Do not run `mcp-publisher` from this change.
 
 ## 2.5.0
 
