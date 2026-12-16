@@ -2192,8 +2192,9 @@ export function buildCliProgram(): Command {
   coverage
     .command("run-batch")
     .description(
-      "Open a coverage batch (not an execution / SmartTest batch), run a command, then collect deferred evidence and close. " +
-        "Use for unit/integration suites: testchimp coverage run-batch --layer unit --release <label> -- ./gradlew test",
+      "Open a coverage batch (not an execution / SmartTest batch), run a command, then collect evidence and close. " +
+        "Unit and integration read testReports after the suite. E2E finishes deferred collectors. " +
+        "Example: testchimp coverage run-batch --layer unit --release <label> -- ./gradlew test --rerun-tasks",
     )
     .requiredOption("--layer <e2e|unit|integration>", "coverage layer for this batch")
     .option("--release <label>", "optional release label so the batch attributes without a named-test-run mapping")
@@ -2228,6 +2229,7 @@ export function buildCliProgram(): Command {
           release: result.release,
           exitCode: result.exitCode,
           deferredCollected: result.deferredCollected,
+          components: result.components ?? [],
         }),
       );
       if (result.exitCode !== 0) process.exitCode = result.exitCode;
@@ -2235,7 +2237,7 @@ export function buildCliProgram(): Command {
 
   coverage
     .command("doctor")
-    .description("Check .testchimp/coverage.json against the running servers and build output (inspector, JaCoCo agent, classes dir, tools)")
+    .description("Check .testchimp/coverage.json against the running servers, build output and testReports (inspector, JaCoCo agent, classes dir, tools)")
     .option("--config <path>", "coverage config (default .testchimp/coverage.json)")
     .option("--json", "print findings as JSON")
     .action(async (opts) => {

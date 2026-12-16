@@ -14,6 +14,7 @@ export interface DoctorComponent {
   sourceRoots: string[];
   pathMap?: Record<string, string>;
   collectors?: any[];
+  testReports?: any[];
   edgeRuntime?: boolean;
 }
 
@@ -76,6 +77,8 @@ export interface DoctorProbes {
   fileExists?(p: string): boolean;
   /** Optional (rust-llvm-cov): true when `containerPath` exists in the running container. */
   containerPathExists?(selector: string, repoRoot: string, containerPath: string): Promise<boolean>;
+  /** Optional: true when a source root contains at least one source file the scanner can inventory. */
+  sourceRootHasFiles?(repoRoot: string, sourceRoot: string): boolean;
   /**
    * Optional (rust-llvm-cov): the smoke check. Converts the current profile (deferred: the `*.profraw` files of the
    * profile dir; live: a read-only helper snapshot) with `--check-binary-ids`. `none` means there is no profile yet,
@@ -97,9 +100,20 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
   const add = (component: string, collector: string, severity: Severity, message: string) => out.push({ component, collector, severity, message });
   for (const c of components) {
     const collectors = c.collectors ?? [];
+    const reports = c.testReports ?? [];
+    if (reports.length && probes.sourceRootHasFiles) {
+      for (const root of c.sourceRoots ?? []) {
+        if (!probes.sourceRootHasFiles(repoRoot, root)) {
+          add(c.name, "test-report", "warn", `source root ${root} produced no source files, so a unit report cannot join functions there`);
+        }
+      }
+    }
     if (!collectors.length) {
-      add(c.name, "-", c.edgeRuntime ? "ok" : "warn", c.edgeRuntime ? "edge runtime: functions are reported NOT_INSTRUMENTED" : "no collector configured: changed functions here will show NOT_INSTRUMENTED");
-      continue;
+      if (reports.length) {
+        add(c.name, "test-report", "ok", "unit and integration coverage comes from testReports; no E2E collector is required for that layer");
+      } else {
+        add(c.name, "-", c.edgeRuntime ? "ok" : "warn", c.edgeRuntime ? "edge runtime: functions are reported NOT_INSTRUMENTED" : "no collector configured: changed functions here will show NOT_INSTRUMENTED");
+      }
     }
     for (const k of collectors) {
       if (k.type !== "browser" && k.buildSha?.from === "meta") {
@@ -482,8 +496,103 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           add(c.name, String(k.type), "error", `unknown collector type ${k.type}`);
       }
     }
+    checkTestReports(c.name, reports, c.sourceRoots ?? [], repoRoot, probes, add);
   }
   return out;
+}
+
+const TEST_REPORT_FORMATS = new Set(["jacoco-exec", "istanbul", "lcov", "coverage-py-json", "cobertura", "go-coverprofile"]);
+const TEST_REPORT_LAYERS = new Set(["unit", "integration"]);
+
+function checkTestReports(
+  component: string,
+  reports: any[],
+  sourceRoots: string[],
+  repoRoot: string,
+  probes: DoctorProbes,
+  add: (component: string, collector: string, severity: Severity, message: string) => void,
+) {
+  for (const [i, report] of reports.entries()) {
+    const label = `testReports[${i}]`;
+    const layers = Array.isArray(report?.layers) ? report.layers.map(String) : [];
+    if (!layers.length || layers.some((layer: string) => !TEST_REPORT_LAYERS.has(layer))) {
+      add(component, "test-report", "error", `${label} needs "layers" with "unit" and/or "integration"`);
+    }
+    const format = String(report?.format || "");
+    if (!TEST_REPORT_FORMATS.has(format)) {
+      add(component, "test-report", "error", `${label} "format" must be jacoco-exec, istanbul, lcov, coverage-py-json, cobertura or go-coverprofile`);
+      continue;
+    }
+    if (typeof report.path !== "string" || !report.path.trim()) {
+      add(component, "test-report", "error", `${label} needs "path"`);
+    }
+    if (report.baseDir != null) {
+      if (typeof report.baseDir !== "string" || !report.baseDir.trim()) {
+        add(component, "test-report", "error", `${label} "baseDir" must be a non-empty path`);
+      } else {
+        const base = path.resolve(repoRoot, report.baseDir);
+        const exists = probes.dirExists(base);
+        add(
+          component,
+          "test-report",
+          exists ? "ok" : "error",
+          exists ? `${label} baseDir ${report.baseDir} exists` : `${label} baseDir ${report.baseDir} does not exist`,
+        );
+      }
+    }
+    if (format === "jacoco-exec") {
+      const dirs: string[] = Array.isArray(report.classesDirs) ? report.classesDirs.map(String) : [];
+      if (!dirs.length) {
+        add(component, "test-report", "error", `${label} jacoco-exec needs "classesDirs"`);
+        continue;
+      }
+      const missing = dirs.filter((d) => !probes.dirExists(path.resolve(repoRoot, d)));
+      if (missing.length === dirs.length) {
+        add(component, "test-report", "error", `${label} none of the classesDirs exist: ${missing.join(", ")}. Build before the unit run.`);
+      } else if (missing.length) {
+        add(component, "test-report", "warn", `${label} skipped class dirs that do not exist: ${missing.join(", ")}`);
+      } else {
+        add(component, "test-report", "ok", `${label} classesDirs exist; report freshness is checked after the test run`);
+      }
+    } else if (typeof report.path === "string" && report.path.trim()) {
+      if (format === "go-coverprofile" && !goModNear(repoRoot, sourceRoots)) {
+        add(component, "test-report", "warn", `${label} go-coverprofile needs a go.mod so import paths can join the repo`);
+      }
+      if (format === "coverage-py-json" && /(^|\/)\.testchimp\/py(\/|$)/.test(String(report.path).replace(/\\/g, "/"))) {
+        add(component, "test-report", "warn", `${label} Python unit reports should use a directory separate from the E2E coverage-py dir`);
+      }
+      add(component, "test-report", "ok", `${label} ${format} at ${report.path}; report freshness is checked after the test run`);
+    }
+  }
+}
+
+const SOURCE_FILE = /\.(java|kt|ts|tsx|js|jsx|mjs|cjs|py|cs|go|rs)$/;
+const SKIP_DIR = new Set(["node_modules", ".git", "dist", "build", "coverage", "target", "vendor"]);
+
+/** True when `sourceRoot` holds a source file. Walk is capped so doctor stays cheap on a large tree. */
+export function sourceRootHasFiles(repoRoot: string, sourceRoot: string): boolean {
+  const start = path.resolve(repoRoot, sourceRoot || ".");
+  if (!fs.existsSync(start)) return false;
+  const stack = [start];
+  let seen = 0;
+  while (stack.length && seen < 4000) {
+    const dir = stack.pop()!;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      seen++;
+      if (entry.isDirectory()) {
+        if (!SKIP_DIR.has(entry.name)) stack.push(path.join(dir, entry.name));
+      } else if (SOURCE_FILE.test(entry.name)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function underAnyRoot(repoRelPath: string, sourceRoots: string[]): boolean {
@@ -555,6 +664,7 @@ export function realProbes(cwd: string = process.cwd(), packageName: string = "@
       });
     },
     dirExists: (p) => fs.existsSync(p) && fs.statSync(p).isDirectory(),
+    sourceRootHasFiles: (repoRoot, sourceRoot) => sourceRootHasFiles(repoRoot, sourceRoot),
     async helperStatus(endpoint) {
       const lib = await loadLib();
       if (!lib || typeof lib.helperStatus !== "function") throw new Error("@testchimp/code-coverage with go-cover or rust-llvm-cov support is not installed");

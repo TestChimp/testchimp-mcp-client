@@ -1,5 +1,22 @@
 # Changelog
 
+## 2.5.2
+
+### Added
+
+- Unit and integration `coverage run-batch` reads `testReports` after the suite exits. The batch opens only `test-report` collectors, accepts a report only when it is newer than the batch start, uploads function evidence, and prints per-component status. The test command exit code is kept. When tests pass and no component is OK, the command exits 1. The batch id marker is written for E2E runs only.
+- `coverage doctor` validates `testReports` layers, format, `classesDirs` and `baseDir`. Report freshness is checked after a run, not before. It warns when a source root has no source files.
+- A unit component uploads only when every report for that layer is fresh. Istanbul is preferred over lcov only when the Istanbul file itself is fresh. Java and Kotlin report paths join through the shared package index, and an ambiguous suffix match is left unresolved.
+- Unit and integration reports also accept `coverage-py-json`, `cobertura` and `go-coverprofile`. Go profile paths join through `go.mod` at the build commit. A report `path` may be a file, a directory, or a glob with `*` and `**`.
+
+### Changed
+
+- Unit and integration batches no longer read E2E deferred collectors such as `coverage-py`. Live collectors stay on the E2E path. Needs `@testchimp/code-coverage` 0.4.1 and a backend that accepts the `test-report` collector.
+
+### Notes
+
+- Tool count unchanged. `server.json` version is 2.5.2. Do not run `mcp-publisher` from this change.
+
 ## 2.5.1
 
 ### Added

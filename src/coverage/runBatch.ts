@@ -9,6 +9,7 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { BATCH_CLOSE_PATH, runCollect, type CollectDeps } from "./collect.js";
+import { collectTestReports, testReportCollectorSpecs } from "./collectTestReports.js";
 
 export const BATCH_OPEN_PATH = "/api/coverage/batch_open";
 
@@ -49,6 +50,7 @@ export interface RunBatchResult {
   release?: string;
   exitCode: number;
   deferredCollected: number;
+  components?: { component: string; status: string; functions: number; reason?: string }[];
 }
 
 function isServerCollector(type: string): boolean {
@@ -121,9 +123,12 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
   const config = lib.loadCodeCoverageConfig(repo.root, opts.configPath);
   if (!config) throw new Error("No .testchimp/coverage.json found. Run /testchimp setup code coverage.");
 
-  const collectors = collectorSpecs(config);
+  const reportLayer: "unit" | "integration" | null = opts.layer === "unit" || opts.layer === "integration" ? opts.layer : null;
+  const collectors = reportLayer ? testReportCollectorSpecs(config, reportLayer) : collectorSpecs(config);
   if (!collectors.length) {
-    throw new Error("No collectors in .testchimp/coverage.json; add collectors before run-batch.");
+    throw new Error(reportLayer
+      ? `No testReports for layer ${opts.layer} in .testchimp/coverage.json.`
+      : "No collectors in .testchimp/coverage.json; add collectors before run-batch.");
   }
 
   const batchId = opts.batchId || `cov-${opts.layer}-${randomUUID()}`;
@@ -145,13 +150,18 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
   log(`Opening coverage batch ${batchId} (layer=${opts.layer}${opts.release ? ` release=${opts.release}` : ""})…`);
   await deps.post(BATCH_OPEN_PATH, openBody);
 
-  const marker = path.join(repo.root, ".testchimp-batch-invocation-id");
-  try {
-    fs.writeFileSync(marker, batchId, "utf8");
-  } catch {
-    /* best effort */
+  // ExploreChimp reads this marker. Unit and integration batches must not overwrite an E2E run.
+  if (!reportLayer) {
+    const marker = path.join(repo.root, ".testchimp-batch-invocation-id");
+    try {
+      fs.writeFileSync(marker, batchId, "utf8");
+    } catch {
+      /* best effort */
+    }
   }
 
+  const startedAt = now();
+  const headSha = reportLayer ? await repo.resolveCommit("HEAD") : "";
   const childEnv = {
     ...env,
     TESTCHIMP_CODE_COVERAGE: "1",
@@ -170,24 +180,48 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
     now,
   };
   let deferredCollected = 0;
-  try {
-    const results = await runCollect({ batchId, configPath: opts.configPath }, collectDeps);
-    deferredCollected = results.filter((r) => r.status === "CODE_COLLECTOR_OK").length;
-  } catch (e) {
-    log(`Deferred collect failed (${(e as Error).message}); closing batch anyway.`);
+  let components: RunBatchResult["components"];
+  if (reportLayer) {
+    try {
+      const results = await collectTestReports(
+        { batchId, layer: reportLayer, configPath: opts.configPath, startedAt, headSha: headSha || "" },
+        collectDeps,
+      );
+      components = results;
+      deferredCollected = results.filter((r) => r.status === "CODE_COLLECTOR_OK").length;
+    } catch (e) {
+      log(`Test report collect failed (${(e as Error).message}); closing batch anyway.`);
+    }
+  } else {
+    try {
+      const results = await runCollect({ batchId, configPath: opts.configPath }, collectDeps);
+      deferredCollected = results.filter((r) => r.status === "CODE_COLLECTOR_OK").length;
+    } catch (e) {
+      log(`Deferred collect failed (${(e as Error).message}); closing batch anyway.`);
+    }
   }
 
-  // Close only non-deferred collectors. runCollect already closed deferred ones — re-closing them
-  // as NOT_COLLECTED would overwrite OK and make their evidence untrusted on refresh.
-  const remaining = collectors
-    .filter((c) => !isDeferredCollectorSpec(c.componentName, c.collectorType, config))
-    .map((c) => ({
-      componentName: c.componentName,
-      collectorType: c.collectorType,
-      status: "CODE_COLLECTOR_NOT_COLLECTED",
-      buildSha: "",
-    }));
-  if (remaining.length || deferredCollected === 0) {
+  // Close only collectors that have not already closed. Re-closing an OK collector as NOT_COLLECTED
+  // would make its evidence untrusted on refresh. Unit and integration reports close each test-report themselves.
+  const closed = new Set((components ?? []).map((c) => c.component));
+  const remaining = reportLayer
+    ? collectors
+        .filter((c) => !closed.has(c.componentName))
+        .map((c) => ({
+          componentName: c.componentName,
+          collectorType: c.collectorType,
+          status: "CODE_COLLECTOR_NOT_COLLECTED",
+          buildSha: "",
+        }))
+    : collectors
+        .filter((c) => !isDeferredCollectorSpec(c.componentName, c.collectorType, config))
+        .map((c) => ({
+          componentName: c.componentName,
+          collectorType: c.collectorType,
+          status: "CODE_COLLECTOR_NOT_COLLECTED",
+          buildSha: "",
+        }));
+  if (remaining.length || (!reportLayer && deferredCollected === 0)) {
     try {
       await deps.post(BATCH_CLOSE_PATH, {
         batchInvocationId: batchId,
@@ -199,11 +233,14 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
     }
   }
 
+  const okLabel = reportLayer ? "reports ok" : "deferred ok";
   log(
-    `Coverage batch ${batchId} finished (exit=${exitCode}, deferred ok=${deferredCollected}).` +
-      (deferredCollected === 0
+    `Coverage batch ${batchId} finished (exit=${exitCode}, ${okLabel}=${deferredCollected}).` +
+      (!reportLayer && deferredCollected === 0
         ? " If collectors are live-only (jacoco-tcp / node-inspector), prefer an instrumented long-lived SUT or deferred report modes."
         : ""),
   );
-  return { batchId, layer: opts.layer, release: opts.release, exitCode, deferredCollected };
+  const collectedNone = reportLayer && deferredCollected === 0;
+  const finalExit = exitCode !== 0 ? exitCode : collectedNone ? 1 : 0;
+  return { batchId, layer: opts.layer, release: opts.release, exitCode: finalExit, deferredCollected, components };
 }

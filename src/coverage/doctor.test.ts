@@ -27,6 +27,69 @@ describe("coverage doctor", () => {
     const f = await runDoctor([{ name: "a", sourceRoots: [] }, { name: "e", sourceRoots: [], edgeRuntime: true }], "/repo", probes());
     assert.deepEqual(f.map((x) => x.severity), ["warn", "ok"]);
   });
+  it("warns when a testReports source root has no source files", async () => {
+    const f = await runDoctor(
+      [{ name: "ui", sourceRoots: ["ui/src"], testReports: [{ layers: ["unit"], format: "istanbul", path: "ui/coverage/coverage-final.json" }] }],
+      "/repo",
+      probes({ sourceRootHasFiles: () => false }),
+    );
+    assert.ok(f.some((x) => x.severity === "warn" && /no source files/.test(x.message)));
+  });
+  it("validates testReports without requiring an E2E collector", async () => {
+    const ok = await runDoctor(
+      [{ name: "ui", sourceRoots: ["ui/src"], testReports: [{ layers: ["unit"], format: "istanbul", path: "ui/coverage/coverage-final.json" }] }],
+      "/repo",
+      probes(),
+    );
+    assert.ok(ok.every((x) => x.severity === "ok"));
+    const bad = await runDoctor(
+      [{
+        name: "api",
+        sourceRoots: ["src"],
+        testReports: [
+          { layers: ["unit"], format: "jacoco-exec", path: "build/jacoco/test.exec" },
+          { layers: ["e2e"], format: "xml", path: "", baseDir: "missing" },
+        ],
+      }],
+      "/repo",
+      probes({ dirExists: () => false }),
+    );
+    assert.ok(bad.some((x) => /classesDirs/.test(x.message) && x.severity === "error"));
+    assert.ok(bad.some((x) => /layers/.test(x.message) && x.severity === "error"));
+    assert.ok(bad.some((x) => /format/.test(x.message) && x.severity === "error"));
+  });
+  it("accepts coverage-py-json, cobertura and go-coverprofile", async () => {
+    const f = await runDoctor(
+      [{
+        name: "api",
+        sourceRoots: ["src"],
+        testReports: [
+          { layers: ["unit"], format: "coverage-py-json", path: ".testchimp/unit/api/coverage.json" },
+          { layers: ["unit"], format: "cobertura", path: "TestResults/**/coverage.cobertura.xml" },
+          { layers: ["unit"], format: "go-coverprofile", path: "coverage.out" },
+        ],
+      }],
+      "/repo",
+      probes(),
+    );
+    assert.equal(f.filter((x) => x.severity === "error").length, 0);
+    assert.ok(f.some((x) => /go-coverprofile needs a go.mod/.test(x.message)));
+  });
+  it("errors when every jacoco-exec classes dir is missing and warns when only some are", async () => {
+    const allMissing = await runDoctor(
+      [{ name: "api", sourceRoots: ["src"], collectors: [{ type: "browser" }], testReports: [{ layers: ["unit"], format: "jacoco-exec", path: "test.exec", classesDirs: ["a", "b"] }] }],
+      "/repo",
+      probes({ dirExists: () => false }),
+    );
+    assert.ok(allMissing.some((x) => x.collector === "test-report" && x.severity === "error"));
+    const some = await runDoctor(
+      [{ name: "api", sourceRoots: ["src"], collectors: [{ type: "browser" }], testReports: [{ layers: ["unit"], format: "jacoco-exec", path: "test.exec", classesDirs: ["a", "b"], baseDir: "src" }] }],
+      "/repo",
+      probes({ dirExists: (p) => p.endsWith("/a") || p.endsWith("/src") }),
+    );
+    assert.ok(some.some((x) => x.severity === "warn" && /skipped class dirs/.test(x.message)));
+    assert.ok(some.some((x) => x.severity === "ok" && /baseDir/.test(x.message)));
+  });
   it("reports missing config fields as findings instead of throwing", async () => {
     const f = await runDoctor([{ name: "a", sourceRoots: [], collectors: [{ type: "node-inspector" }, { type: "jacoco-tcp" }] }], "/repo", probes());
     assert.deepEqual(f.map((x) => x.severity), ["error", "error"]);
