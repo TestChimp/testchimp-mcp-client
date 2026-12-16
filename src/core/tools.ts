@@ -1686,7 +1686,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     kebab: "get-code-coverage",
     description:
-      "Code coverage for a release (read-only): which functions are in scope and whether E2E tests executed them. " +
+      "Code coverage for a release (read-only): which functions are in scope and whether E2E, unit and integration " +
+      "tests executed them (state is E2E; unitState and integrationState are the other layers, and a function is " +
+      "covered by any when one of the three ran it). " +
       "Omit release to use the latest non-archived catalog release (resolvedLatestRelease=true). Coverage is " +
       "measured for every function the tests executed, changed or not; coverageScope only filters what is listed. " +
       "It defaults to CHANGED (functions that changed since the prior release); ALL lists every function alive at the " +
