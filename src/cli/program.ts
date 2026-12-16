@@ -2098,6 +2098,8 @@ export function buildCliProgram(): Command {
     .option("--page-token <token>", "page token from a previous response")
     .option("--include-deleted", "also list functions deleted since the prior release")
     .option("--function-id <id>", "drill-down for one function (missed lines, batches, tests)")
+    .option("--layers <csv>", "layers --states refers to: e2e, unit, integration (default e2e)")
+    .option("--full", "every field of each function instead of one short row")
     .action(async (opts) => {
       const body: Record<string, unknown> = {};
       const release = cliReleaseLabel(opts);
@@ -2114,6 +2116,8 @@ export function buildCliProgram(): Command {
       if (opts.pageToken) body.pageToken = String(opts.pageToken).trim();
       if (opts.includeDeleted) body.includeDeleted = true;
       if (opts.functionId) body.functionId = String(opts.functionId).trim();
+      if (opts.layers) body.layers = String(opts.layers).split(",").map((x: string) => x.trim().toUpperCase()).filter(Boolean);
+      if (opts.full) body.full = true;
       console.log(await runTool("get-code-coverage", mergeBodies(body, opts.jsonInput), { postMcp }));
     });
 

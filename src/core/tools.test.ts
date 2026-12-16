@@ -579,7 +579,12 @@ describe("MCP API 2.0 consolidations", () => {
   it("maps get-code-coverage", async () => {
     assert.deepEqual((await capture("get-code-coverage", {})).request, {
       path: "/api/mcp/get_code_coverage",
-      body: {},
+      body: { compact: true },
+    });
+    assert.deepEqual((await capture("get-code-coverage", { full: true })).request?.body, {});
+    assert.deepEqual((await capture("get-code-coverage", { layers: ["e2e", "unit"] })).request?.body, {
+      compact: true,
+      layers: ["CODE_COVERAGE_LAYER_E2E", "CODE_COVERAGE_LAYER_UNIT"],
     });
     assert.deepEqual(
       (
@@ -603,6 +608,7 @@ describe("MCP API 2.0 consolidations", () => {
         limit: 50,
         includeDeleted: true,
         functionId: "abc",
+        compact: true,
       },
     );
     assert.equal(annotationsForTool("get-code-coverage").readOnlyHint, true);

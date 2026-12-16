@@ -1700,7 +1700,11 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "come with changeSetMessage: run release-scan --scope all once to create the baseline inventory), coverageScope, headSha, priorSha, summary " +
       "by state and component, totalMatching and nextPageToken. Filter with states, componentName, pathPrefix; page " +
       "with limit (default 200, max 1000) and pageToken; includeDeleted adds removed functions. When changeSetStatus " +
-      "is MISSING, run the returned releaseScanCommand in the repo, then call again.",
+      "is MISSING, run the returned releaseScanCommand in the repo, then call again. By default each function is a " +
+      "short row in compactFunctions (functionId, componentName, path, displaySignature, startLine, changeKind, E2E " +
+      "state, unitState, integrationState, coveredPercent); full=true returns functions with every field. layers " +
+      "(E2E, UNIT, INTEGRATION) says which layers states refers to: covered when any of them ran the function. To " +
+      "find where the gaps are first, use get-code-coverage-tree.",
     inputSchema: S.getCodeCoverageInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.getCodeCoverageInput>;
@@ -1714,6 +1718,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       if (a.pageToken?.trim()) body.pageToken = a.pageToken.trim();
       if (a.includeDeleted != null) body.includeDeleted = a.includeDeleted;
       if (a.functionId?.trim()) body.functionId = a.functionId.trim();
+      if (a.layers?.length) body.layers = a.layers.map((l) => mcpEnum("CODE_COVERAGE_LAYER_", l));
+      if (!a.full) body.compact = true;
       return postMcp("/api/mcp/get_code_coverage", body);
     },
   },

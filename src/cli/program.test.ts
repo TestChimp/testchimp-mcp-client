@@ -230,6 +230,8 @@ describe("CLI story id and number flags", () => {
     }
     assert.ok(optionFlags(program, "get-code-coverage").includes("--states <csv>"));
     assert.ok(optionFlags(program, "get-code-coverage").includes("--scope <changed|all>"));
+    assert.ok(optionFlags(program, "get-code-coverage").includes("--layers <csv>"));
+    assert.ok(optionFlags(program, "get-code-coverage").includes("--full"));
     assert.ok(optionFlags(program, "get-release-code-coverage").includes("--states <csv>"));
     for (const f of [
       "--release <label>",

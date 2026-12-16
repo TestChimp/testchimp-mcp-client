@@ -1781,6 +1781,12 @@ export const codeCoverageScopeSchema = z
   .transform((v) => v.trim().toUpperCase().replace(/^CODE_COVERAGE_SCOPE_/, ""))
   .pipe(z.enum(["CHANGED", "ALL"]));
 
+const codeCoverageLayerSchema = z
+  .string()
+  .min(1)
+  .transform((v) => v.trim().toUpperCase().replace(/^CODE_COVERAGE_LAYER_/, ""))
+  .pipe(z.enum(["E2E", "UNIT", "INTEGRATION"]));
+
 /** Preferred tool: optional release (latest when blank), CHANGED|ALL scope, optional function drill-down. */
 export const getCodeCoverageInput = z.object({
   /** Release catalog version / label. Omit to use the latest non-archived catalog release. */
@@ -1800,13 +1806,11 @@ export const getCodeCoverageInput = z.object({
   includeDeleted: z.boolean().optional(),
   /** When set, also return drill-down (missed lines, batches, tests) for this function. */
   functionId: z.string().min(1).optional(),
+  /** Layers that states refers to, any of E2E, UNIT, INTEGRATION (default E2E). Covered = covered by any. */
+  layers: z.array(codeCoverageLayerSchema).min(1).optional(),
+  /** Return every field of each function. Default is one short row per function (compactFunctions). */
+  full: z.boolean().optional(),
 }).strict();
-
-const codeCoverageLayerSchema = z
-  .string()
-  .min(1)
-  .transform((v) => v.trim().toUpperCase().replace(/^CODE_COVERAGE_LAYER_/, ""))
-  .pipe(z.enum(["E2E", "UNIT", "INTEGRATION"]));
 
 /** Coverage totals by folder and file, so an agent can zoom in before listing functions. */
 export const getCodeCoverageTreeInput = z.object({

@@ -8,6 +8,7 @@
 
 ### Changed
 
+- `get-code-coverage` returns one short row per function (`compactFunctions`) unless `--full` is given, and takes `--layers` to say which test layers `--states` refers to.
 - `get-code-coverage` rejects parameters it does not have, instead of ignoring them.
 - Code coverage reads need a plan or grant that includes code coverage, as in the web app.
 
