@@ -608,6 +608,10 @@ describe("MCP API 2.0 consolidations", () => {
     assert.equal(annotationsForTool("get-code-coverage").readOnlyHint, true);
   });
 
+  it("rejects unknown get-code-coverage parameters", async () => {
+    await assert.rejects(() => capture("get-code-coverage", { testLayer: "UNIT" }), /testLayer/);
+  });
+
   it("maps release code coverage (deprecated alias)", async () => {
     assert.deepEqual((await capture("get-release-code-coverage", { release: " 1.2 " })).request, {
       path: "/api/mcp/get_release_code_coverage",

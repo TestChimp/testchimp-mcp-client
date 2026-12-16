@@ -1800,7 +1800,7 @@ export const getCodeCoverageInput = z.object({
   includeDeleted: z.boolean().optional(),
   /** When set, also return drill-down (missed lines, batches, tests) for this function. */
   functionId: z.string().min(1).optional(),
-});
+}).strict();
 
 /** @deprecated Prefer getCodeCoverageInput / get-code-coverage. Requires release; CHANGED scope. */
 export const getReleaseCodeCoverageInput = z.object({
