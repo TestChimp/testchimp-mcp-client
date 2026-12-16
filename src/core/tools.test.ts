@@ -245,8 +245,8 @@ describe("MCP API 2.0 consolidations", () => {
   }
 
   it("registers 100 MCP 2.0 tools", () => {
-    assert.equal(TOOL_DEFINITIONS.length, 102);
-    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 102);
+    assert.equal(TOOL_DEFINITIONS.length, 103);
+    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 103);
   });
 
   it("advertises extended get-org-capabilities fields", () => {
@@ -610,6 +610,39 @@ describe("MCP API 2.0 consolidations", () => {
 
   it("rejects unknown get-code-coverage parameters", async () => {
     await assert.rejects(() => capture("get-code-coverage", { testLayer: "UNIT" }), /testLayer/);
+  });
+
+  it("maps get-code-coverage-tree", async () => {
+    assert.deepEqual((await capture("get-code-coverage-tree", {})).request, {
+      path: "/api/mcp/get_code_coverage_tree",
+      body: {},
+    });
+    assert.deepEqual(
+      (
+        await capture("get-code-coverage-tree", {
+          release: " 1.2 ",
+          path: "web/src",
+          depth: 2,
+          layers: ["e2e", "CODE_COVERAGE_LAYER_UNIT", "Integration"],
+          changedOnly: true,
+          includeNotInstrumented: true,
+          states: ["not_executed"],
+        })
+      ).request?.body,
+      {
+        release: "1.2",
+        path: "web/src",
+        depth: 2,
+        layers: ["CODE_COVERAGE_LAYER_E2E", "CODE_COVERAGE_LAYER_UNIT", "CODE_COVERAGE_LAYER_INTEGRATION"],
+        changedOnly: true,
+        includeNotInstrumented: true,
+        states: ["CODE_COVERAGE_NOT_EXECUTED"],
+      },
+    );
+    assert.equal(annotationsForTool("get-code-coverage-tree").readOnlyHint, true);
+    await assert.rejects(() => capture("get-code-coverage-tree", { depth: 4 }));
+    await assert.rejects(() => capture("get-code-coverage-tree", { layers: ["smoke"] }));
+    await assert.rejects(() => capture("get-code-coverage-tree", { folder: "web" }), /folder/);
   });
 
   it("maps release code coverage (deprecated alias)", async () => {

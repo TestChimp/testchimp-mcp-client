@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.6.0
+
+### Added
+
+- `get-code-coverage-tree`: coverage totals of a release by folder and file. Open a path, ask for up to three levels, and count E2E, unit and integration tests in any combination. Needs a backend with `/api/mcp/get_code_coverage_tree`.
+
+### Changed
+
+- `get-code-coverage` rejects parameters it does not have, instead of ignoring them.
+- Code coverage reads need a plan or grant that includes code coverage, as in the web app.
+
+### Notes
+
+- Tool count 102 to 103. `server.json` version is 2.6.0. Do not run `mcp-publisher` from this change.
+
 ## 2.5.2
 
 ### Added

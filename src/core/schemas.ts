@@ -1802,6 +1802,29 @@ export const getCodeCoverageInput = z.object({
   functionId: z.string().min(1).optional(),
 }).strict();
 
+const codeCoverageLayerSchema = z
+  .string()
+  .min(1)
+  .transform((v) => v.trim().toUpperCase().replace(/^CODE_COVERAGE_LAYER_/, ""))
+  .pipe(z.enum(["E2E", "UNIT", "INTEGRATION"]));
+
+/** Coverage totals by folder and file, so an agent can zoom in before listing functions. */
+export const getCodeCoverageTreeInput = z.object({
+  /** Release catalog version / label. Omit to use the latest non-archived catalog release. */
+  release: z.string().min(1).optional(),
+  /** Folder or file to open, as returned in a node's path (component name, then directories). Omit for the top. */
+  path: z.string().min(1).optional(),
+  /** Levels of folders to return below the opened node (default 1). */
+  depth: z.coerce.number().int().min(1).max(3).optional(),
+  /** Test layers to count, any combination of E2E, UNIT, INTEGRATION (default E2E). Covered = covered by any. */
+  layers: z.array(codeCoverageLayerSchema).min(1).optional(),
+  /** Count only functions that changed since the prior release. */
+  changedOnly: z.boolean().optional(),
+  includeNotInstrumented: z.boolean().optional(),
+  /** For a file path: only functions in these states. */
+  states: codeCoverageStatesField,
+}).strict();
+
 /** @deprecated Prefer getCodeCoverageInput / get-code-coverage. Requires release; CHANGED scope. */
 export const getReleaseCodeCoverageInput = z.object({
   /** Release catalog version / label. */

@@ -231,6 +231,17 @@ describe("CLI story id and number flags", () => {
     assert.ok(optionFlags(program, "get-code-coverage").includes("--states <csv>"));
     assert.ok(optionFlags(program, "get-code-coverage").includes("--scope <changed|all>"));
     assert.ok(optionFlags(program, "get-release-code-coverage").includes("--states <csv>"));
+    for (const f of [
+      "--release <label>",
+      "--path <path>",
+      "--depth <n>",
+      "--layers <csv>",
+      "--changed-only",
+      "--include-not-instrumented",
+      "--states <csv>",
+    ]) {
+      assert.ok(optionFlags(program, "get-code-coverage-tree").includes(f), `get-code-coverage-tree missing ${f}`);
+    }
     const runBatch = coverage.commands.find((c) => c.name() === "run-batch");
     assert.ok(runBatch, "missing coverage run-batch");
     const runFlags = runBatch.options.map((o) => o.flags);

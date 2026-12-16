@@ -2060,6 +2060,32 @@ export function buildCliProgram(): Command {
 
   addReleaseLabelOption(
     program
+      .command("get-code-coverage-tree")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-code-coverage-tree")!.description)
+      .addOption(jsonInputOption()),
+  )
+    .option("--path <path>", "folder or file to open, as returned in a node's path (default: the top)")
+    .option("--depth <n>", "levels of folders to return, 1 to 3", wholeNumberFlag)
+    .option("--layers <csv>", "test layers to count: e2e, unit, integration (default e2e)")
+    .option("--changed-only", "count only functions changed since the prior release")
+    .option("--include-not-instrumented", "also show functions no collector instruments")
+    .option("--states <csv>", "for a file path: only functions in these states")
+    .action(async (opts) => {
+      const csv = (value: unknown) => String(value).split(",").map((x) => x.trim().toUpperCase()).filter(Boolean);
+      const body: Record<string, unknown> = {};
+      const release = cliReleaseLabel(opts);
+      if (release) body.release = release;
+      if (opts.path) body.path = String(opts.path).trim();
+      if (opts.depth != null) body.depth = opts.depth;
+      if (opts.layers) body.layers = csv(opts.layers);
+      if (opts.changedOnly) body.changedOnly = true;
+      if (opts.includeNotInstrumented) body.includeNotInstrumented = true;
+      if (opts.states) body.states = csv(opts.states);
+      console.log(await runTool("get-code-coverage-tree", mergeBodies(body, opts.jsonInput), { postMcp }));
+    });
+
+  addReleaseLabelOption(
+    program
       .command("get-code-coverage")
       .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-code-coverage")!.description)
       .addOption(jsonInputOption()),

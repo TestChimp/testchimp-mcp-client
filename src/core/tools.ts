@@ -1718,6 +1718,32 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    kebab: "get-code-coverage-tree",
+    description:
+      "Code coverage totals of a release by folder and file (read-only). Use it to find where the gaps are before " +
+      "listing functions with get-code-coverage. Call with no path for the components, then pass a returned node's " +
+      "path to zoom in; a file path returns its functions. depth (1-3) returns more levels at once. layers picks " +
+      "any of E2E, UNIT, INTEGRATION (default E2E); a function is covered when any selected layer ran it. Each " +
+      "node and summary has buckets: total, covered, coveredByE2e, coveredOnlyByOthers, partial, uncovered, " +
+      "percent (absent when nothing was measured), notInstrumented, notMeasured. changedOnly counts only functions " +
+      "changed since the prior release. states filters a file's functions. truncated=true means the answer was cut " +
+      "short: open a narrower path. When changeSetStatus is not CODE_CHANGE_SET_AVAILABLE there are no counts: " +
+      "read changeSetMessage, and run releaseScanCommand when one is returned.",
+    inputSchema: S.getCodeCoverageTreeInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.getCodeCoverageTreeInput>;
+      const body: Record<string, unknown> = {};
+      if (a.release?.trim()) body.release = a.release.trim();
+      if (a.path?.trim()) body.path = a.path.trim();
+      if (a.depth != null) body.depth = a.depth;
+      if (a.layers?.length) body.layers = a.layers.map((l) => mcpEnum("CODE_COVERAGE_LAYER_", l));
+      if (a.changedOnly != null) body.changedOnly = a.changedOnly;
+      if (a.includeNotInstrumented != null) body.includeNotInstrumented = a.includeNotInstrumented;
+      if (a.states?.length) body.states = a.states.map((s) => mcpEnum("CODE_COVERAGE_", s));
+      return postMcp("/api/mcp/get_code_coverage_tree", body);
+    },
+  },
+  {
     kebab: "get-release-code-coverage",
     description:
       "Deprecated alias of get-code-coverage with coverageScope=CHANGED and release required. Prefer get-code-coverage " +
