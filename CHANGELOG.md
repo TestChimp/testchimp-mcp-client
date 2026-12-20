@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.6.1
+
+### Changed
+
+- `get-code-coverage-tree` describes the `ignored` bucket and a node's `ignoreState` (`IGNORED_DIRECT` or `IGNORED_INHERITED`): ignored code sits under paths the team chose to ignore and is not a coverage gap.
+
+### Notes
+
+- Description only; no tool, parameter or response change. `server.json` version is 2.6.1. Do not run `mcp-publisher` from this change.
+
 ## 2.6.0
 
 ### Added
