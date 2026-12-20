@@ -1733,7 +1733,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "path to zoom in; a file path returns its functions. depth (1-3) returns more levels at once. layers picks " +
       "any of E2E, UNIT, INTEGRATION (default E2E); a function is covered when any selected layer ran it. Each " +
       "node and summary has buckets: total, covered, coveredByE2e, coveredOnlyByOthers, partial, uncovered, " +
-      "percent (absent when nothing was measured), notInstrumented, notMeasured. changedOnly counts only functions " +
+      "percent (absent when nothing was measured), notInstrumented, notMeasured, ignored. ignored counts code under " +
+      "paths the team chose to ignore: it is not a gap, so leave it out of what you fix; a node with an ignoreState " +
+      "of IGNORED_DIRECT or IGNORED_INHERITED is ignored. changedOnly counts only functions " +
       "changed since the prior release. states filters a file's functions. truncated=true means the answer was cut " +
       "short: open a narrower path. When changeSetStatus is not CODE_CHANGE_SET_AVAILABLE there are no counts: " +
       "read changeSetMessage, and run releaseScanCommand when one is returned.",
