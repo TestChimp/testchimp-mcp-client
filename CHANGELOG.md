@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.6.2
+
+### Changed
+
+- `coverage run-batch` reads the environment from `TESTCHIMP_ENV`, then `TESTCHIMP_ENVIRONMENT`, like the Playwright reporter. The environment is optional for code coverage.
+
 ## 2.6.1
 
 ### Changed

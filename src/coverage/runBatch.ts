@@ -135,7 +135,7 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
   const shared = opts.shared ?? /^(1|true)$/i.test((env.TESTCHIMP_COVERAGE_SHARED || "").trim());
   const openBody: Record<string, unknown> = {
     batchInvocationId: batchId,
-    environment: opts.environment || env.TESTCHIMP_ENVIRONMENT || "",
+    environment: opts.environment || env.TESTCHIMP_ENV || env.TESTCHIMP_ENVIRONMENT || "",
     branch: opts.branch || "",
     collectors,
     shared,
