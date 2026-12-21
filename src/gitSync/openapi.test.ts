@@ -155,7 +155,7 @@ describe("git-sync openapi roots", () => {
   const ciEnv = { GITLAB_CI: "true", CI_PROJECT_PATH: "g/a", CI_COMMIT_BRANCH: "main", CI_COMMIT_SHA: "s2", CI_COMMIT_BEFORE_SHA: "s1" };
   const fetchWith = (calls: { route: string; body: any }[]): FetchLike => async (url, init) => {
     const route = new URL(url).pathname;
-    calls.push({ route, body: JSON.parse(init.body) });
+    calls.push({ route, body: JSON.parse(init.body ?? "{}") });
     const json =
       route === "/api/ci/git/eligibility" ? { eligible: true } : route === "/api/ci/git/register" ? { registered: true } : { accepted: true };
     return { status: 200, text: async () => JSON.stringify(json) };
@@ -308,7 +308,7 @@ describe("git-sync server-reported OpenAPI gaps", () => {
     let syncs = 0;
     return async (url, init) => {
       const route = new URL(url).pathname;
-      calls.push({ route, body: JSON.parse(init.body) });
+      calls.push({ route, body: JSON.parse(init.body ?? "{}") });
       const json =
         route === "/api/ci/git/eligibility"
           ? { eligible: true }
@@ -391,7 +391,7 @@ describe("git-sync manual runs", () => {
     const calls: { route: string; body: any }[] = [];
     const fetchImpl: FetchLike = async (url, init) => {
       const route = new URL(url).pathname;
-      calls.push({ route, body: JSON.parse(init.body) });
+      calls.push({ route, body: JSON.parse(init.body ?? "{}") });
       const json = route === "/api/ci/git/eligibility" ? { eligible: true } : route === "/api/ci/git/register" ? { registered: true } : { accepted: true };
       return { status: 200, text: async () => JSON.stringify(json) };
     };

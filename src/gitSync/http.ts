@@ -57,3 +57,47 @@ export async function postJsonRetry(
   }
   throw new Error(`${route} failed: ${lastReason}`);
 }
+
+export interface PollOptions {
+  sleep?: Sleep;
+  intervalMs?: number;
+  timeoutMs?: number;
+}
+
+/**
+ * The server queues a sync (HTTP 202 with an `eventId`) and applies it from a durable consumer. Poll for the result:
+ * 200 is the stored `CiGitSyncIngestResponse`, 202 means "not finished yet". Returns null when it did not finish in
+ * time; the server still applies the sync, only the result (and any OpenAPI follow-up) is not seen by this run.
+ */
+export async function pollSyncResult(
+  fetchImpl: FetchLike,
+  baseUrl: string,
+  apiKey: string,
+  eventId: string,
+  opts: PollOptions = {},
+): Promise<{ status: number; json: Record<string, any> } | null> {
+  const sleep = opts.sleep ?? realSleep;
+  const interval = opts.intervalMs ?? 2000;
+  const deadline = opts.timeoutMs ?? 120_000;
+  for (let waited = 0; waited <= deadline; waited += interval) {
+    try {
+      const res = await fetchImpl(`${baseUrl.replace(/\/+$/, "")}/api/ci/git/sync/${encodeURIComponent(eventId)}`, {
+        method: "GET",
+        headers: { "TestChimp-Api-Key": apiKey },
+      });
+      const text = await res.text();
+      let json: Record<string, any> = {};
+      try {
+        json = text ? JSON.parse(text) : {};
+      } catch {
+        json = { raw: text };
+      }
+      if (res.status === 200) return { status: 200, json };
+      if (res.status !== 202 && !isRetryableStatus(res.status)) return { status: res.status, json };
+    } catch {
+      // transient network error: keep polling until the deadline
+    }
+    await sleep(interval);
+  }
+  return null;
+}

@@ -142,7 +142,7 @@ describe("history: retries", () => {
     const bodies: string[] = [];
     let n = 0;
     const fetchImpl: FetchLike = async (_u, init) => {
-      bodies.push(init.body);
+      bodies.push(init.body ?? "");
       n++;
       if (n === 1) throw new Error("ECONNRESET");
       if (n === 2) return { status: 503, text: async () => "" };
@@ -203,7 +203,7 @@ describe("runGitHistory", () => {
     const calls: { route: string; body: any }[] = [];
     const fetchImpl: FetchLike = async (url, init) => {
       const route = url.replace(/^https:\/\/x/, "");
-      const body = JSON.parse(init.body);
+      const body = JSON.parse(init.body ?? "{}");
       calls.push({ route, body });
       if (route === "/api/ci/git/eligibility") return { status: 200, text: async () => JSON.stringify(eligibility) };
       return { status: 200, text: async () => '{"accepted":true}' };
