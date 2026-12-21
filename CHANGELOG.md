@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.2
+
+### Fixed
+
+- `git-sync` never sends files inside a `.testchimp/` folder within the mapped tests or plans folder, such as the raw coverage the Playwright reporter writes to `tests/.testchimp/coverage/raw/` when it was committed by mistake. One large committed coverage batch could push a sync past the request size limit and drop the whole commit. Deletions of such files are still sent, so anything an older client synced is cleared.
+
+### Notes
+
+- No MCP tool change. `server.json` version is 2.7.2. Do not run `mcp-publisher` from this change.
+
 ## 2.7.1
 
 ### Changed

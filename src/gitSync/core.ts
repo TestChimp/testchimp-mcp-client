@@ -19,6 +19,9 @@ import { contextFromEnv, normalizeProvider, type Env, type EventReader, type Git
 
 export const DEFAULT_SYNC_BACKEND = "https://ingress.testchimp.io";
 
+/** Local TestChimp state (raw coverage, credentials); never synced from inside a mapped folder. */
+const LOCAL_STATE_DIR = ".testchimp";
+
 /**
  * CI git endpoints go to the ingest edge, which queues syncs durably. A TestChimp featureservice backend
  * (featureservice[-env].testchimp.io) maps to its ingress host; any other backend (self-hosted) is used as is.
@@ -141,7 +144,7 @@ function listFilesUnder(rootRel: string, cwd: string): string[] {
   const out: string[] = [];
   const walk = (dir: string) => {
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
-      if (ent.name === ".git" || ent.name === "node_modules") continue;
+      if (ent.name === ".git" || ent.name === "node_modules" || ent.name === LOCAL_STATE_DIR) continue;
       const abs = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(abs);
       else if (ent.isFile() && !ent.name.endsWith(".gitkeep")) {
@@ -204,6 +207,13 @@ function underFolder(p: string, folder: string): boolean {
   return !!f && (p === f || p.startsWith(f + "/"));
 }
 
+/** Like underFolder, but never inside a `.testchimp/` folder (reporter raw coverage, local state). */
+function syncableUnder(p: string, folder: string): boolean {
+  if (!underFolder(p, folder)) return false;
+  const f = folder.replace(/^\/+/, "").replace(/\/+$/, "");
+  return !p.slice(f.length).split("/").includes(LOCAL_STATE_DIR);
+}
+
 /**
  * Everything the mapped folders hold, plus each complete OpenAPI tree. `closures` maps an OpenAPI root to its
  * reference closure (see openapi.ts); roots whose tree is incomplete are left out.
@@ -222,8 +232,16 @@ export function collectBaseline(
   return [...paths];
 }
 
-/** Changed paths under the tests and plans folders. OpenAPI files are selected per root by selectOpenapiFiles. */
+/**
+ * Changed paths under the tests and plans folders, skipping `.testchimp/` folders inside them. OpenAPI files are
+ * selected per root by selectOpenapiFiles.
+ */
 export function filterAllowlisted(paths: string[], cfg: GitSyncConfig): string[] {
+  return paths.filter((p) => syncableUnder(p, cfg.testsFolder) || syncableUnder(p, cfg.plansFolder));
+}
+
+/** Removed paths under the tests and plans folders, `.testchimp/` included so files synced by older clients are cleared. */
+export function filterRemovedAllowlisted(paths: string[], cfg: GitSyncConfig): string[] {
   return paths.filter((p) => underFolder(p, cfg.testsFolder) || underFolder(p, cfg.plansFolder));
 }
 
@@ -564,9 +582,10 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
   } else {
     pathList = filterAllowlisted(diff.addedOrModified, cfg);
     trees = selectOpenapiTrees(openapiClosures, [...diff.addedOrModified, ...diff.removed]);
-    removed = filterAllowlisted(diff.removed, cfg);
+    removed = filterRemovedAllowlisted(diff.removed, cfg);
     for (const [neu, old] of Object.entries(diff.renamedFrom)) {
       if (pathList.includes(neu)) renamedFrom[neu] = old;
+      else if (filterAllowlisted([old], cfg).length) removed.push(old);
     }
   }
 

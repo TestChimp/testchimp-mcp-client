@@ -7,6 +7,7 @@ import { loadGitSyncConfig, parseGitSyncYaml } from "./config.js";
 import {
   collectBaseline,
   filterAllowlisted,
+  filterRemovedAllowlisted,
   parseNameStatus,
   pickDiffBase,
   readTextFile,
@@ -306,6 +307,69 @@ describe("git-sync helpers", () => {
       filterAllowlisted(["tests/a.ts", "plans/x.md", "api/openapi.yaml", "src/app.ts", "testsx/a.ts"], cfg),
       ["tests/a.ts", "plans/x.md"],
     );
+  });
+
+  it("filterAllowlisted skips .testchimp folders inside the mapped folders", () => {
+    const cfg = { testsFolder: "tests", plansFolder: "plans", openapiRootPaths: [], defaultBranch: "" };
+    assert.deepEqual(
+      filterAllowlisted(
+        ["tests/.testchimp/coverage/raw/b1/s.json", "tests/sub/.testchimp/x", "plans/.testchimp/y", "tests/.testchimpx/z", "tests/a.ts"],
+        cfg,
+      ),
+      ["tests/.testchimpx/z", "tests/a.ts"],
+    );
+    assert.deepEqual(filterRemovedAllowlisted(["tests/.testchimp/coverage/raw/b1/s.json", "src/x.ts"], cfg), [
+      "tests/.testchimp/coverage/raw/b1/s.json",
+    ]);
+  });
+
+  it("collectBaseline never walks .testchimp folders inside the mapped folders", () => {
+    const cwd = repoDir();
+    mkdirSync(path.join(cwd, "tests/.testchimp/coverage/raw/b1"), { recursive: true });
+    writeFileSync(path.join(cwd, "tests/.testchimp/coverage/raw/b1/s.json"), "{}");
+    const baseline = collectBaseline({ testsFolder: "tests", plansFolder: "plans", openapiRootPaths: [], defaultBranch: "" }, cwd);
+    assert.deepEqual(baseline.sort(), ["plans/p.plan.md", "tests/a.spec.ts"]);
+  });
+
+  it("a diff that adds raw coverage under the tests folder syncs only the real test changes", async () => {
+    const cwd = repoDir();
+    const calls: Call[] = [];
+    const git: GitRunner = (args) => {
+      if (args[0] === "cat-file") return "";
+      if (args[0] === "diff")
+        return [
+          "M\ttests/a.spec.ts",
+          "A\ttests/.testchimp/coverage/raw/b1/s.json",
+          "R100\ttests/moved.spec.ts\ttests/.testchimp/moved.spec.ts",
+        ].join("\n");
+      throw new Error(`unexpected git ${args.join(" ")}`);
+    };
+    const res = await runGitSync({
+      cwd,
+      apiKey: "secret",
+      env: {
+        GITLAB_CI: "true",
+        CI_PROJECT_PATH: "grp/app",
+        CI_COMMIT_BRANCH: "feature",
+        CI_DEFAULT_BRANCH: "develop",
+        CI_COMMIT_BEFORE_SHA: "aaa",
+        CI_COMMIT_SHA: "bbb",
+      },
+      logger: quiet,
+      git,
+      fetchImpl: fakeFetch(
+        {
+          "/api/ci/git/eligibility": () => ({ status: 200, json: { eligible: true } }),
+          "/api/ci/git/register": () => ({ status: 200, json: { registered: true } }),
+          "/api/ci/git/sync": () => ({ status: 200, json: { accepted: true, appliedCount: 1 } }),
+        },
+        calls,
+      ),
+    });
+    assert.equal(res.status, "synced");
+    const sync = calls.find((c) => c.route === "/api/ci/git/sync")!.body;
+    assert.deepEqual(sync.files.map((f: { path: string }) => f.path), ["tests/a.spec.ts"]);
+    assert.deepEqual(sync.removedPaths, ["tests/moved.spec.ts"]);
   });
 
   it("parseNameStatus handles renames, deletes and modifications", () => {
