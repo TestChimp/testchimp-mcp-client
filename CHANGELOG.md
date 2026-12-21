@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.7.0
+
+### Added
+
+- `git-history`: for restricted CI sync, an always-on CI job that sends commit metadata (sha, parent shas, generation, first line of the message, commit time) and no file contents or author names. TestChimp uses it for release commit ranges and the branch and commit pickers. Detects GitHub, GitLab and Bitbucket; `--seed` resends the seed history and `--no-fetch` skips the partial-clone fetch. Needs a backend with stored CI history (platform 2.0.21).
+
+### Changed
+
+- `git-sync` sends a per-run `clientRunId` and, when the server queues the sync (202), polls for the result before exiting. Servers that answer synchronously work as before.
+
+### Notes
+
+- No MCP tool change. `server.json` version is 2.7.0. Do not run `mcp-publisher` from this change.
+
 ## 2.6.2
 
 ### Changed
