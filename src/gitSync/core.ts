@@ -17,7 +17,26 @@ import { contextFromEnv, normalizeProvider, type Env, type EventReader, type Git
  * Mirrors actions/restricted-git-sync/src/core.js in the TestChimp monorepo (same test vectors).
  */
 
-export const DEFAULT_SYNC_BACKEND = "https://featureservice.testchimp.io";
+export const DEFAULT_SYNC_BACKEND = "https://ingress.testchimp.io";
+
+/**
+ * CI git endpoints go to the ingest edge, which queues syncs durably. A TestChimp featureservice backend
+ * (featureservice[-env].testchimp.io) maps to its ingress host; any other backend (self-hosted) is used as is.
+ */
+export function syncBaseUrl(ingressUrl?: string, backendUrl?: string): string {
+  const ingress = ingressUrl?.trim();
+  if (ingress) return ingress;
+  const backend = backendUrl?.trim();
+  if (!backend) return DEFAULT_SYNC_BACKEND;
+  let host: string;
+  try {
+    host = new URL(backend).hostname;
+  } catch {
+    return backend;
+  }
+  const m = /^featureservice(-[a-z0-9-]+)?\.testchimp\.io$/i.exec(host);
+  return m ? `https://ingress${m[1] ?? ""}.testchimp.io` : backend;
+}
 
 export interface Logger {
   info(message: string): void;
@@ -472,7 +491,7 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     log.warning("TESTCHIMP_API_KEY is not set. Add your TestChimp CI key as a CI secret to start syncing. Skipping.");
     return { status: "skipped", reason: "NO_API_KEY" };
   }
-  const baseUrl = t(opts.ingressUrl) || t(opts.backendUrl) || DEFAULT_SYNC_BACKEND;
+  const baseUrl = syncBaseUrl(opts.ingressUrl, opts.backendUrl);
   const configPath = t(opts.configPath) || ".testchimp/git-sync.yml";
 
   const ctx = contextFromEnv(env, opts.readEvent);

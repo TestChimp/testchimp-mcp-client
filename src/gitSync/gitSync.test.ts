@@ -12,10 +12,31 @@ import {
   readTextFile,
   resolveDefaultBranch,
   runGitSync,
+  syncBaseUrl,
   type FetchLike,
   type GitRunner,
 } from "./core.js";
 import { contextFromEnv } from "./providers.js";
+
+describe("syncBaseUrl", () => {
+  it("defaults to the prod ingest edge", () => {
+    assert.equal(syncBaseUrl(), "https://ingress.testchimp.io");
+    assert.equal(syncBaseUrl("  ", ""), "https://ingress.testchimp.io");
+  });
+
+  it("maps a TestChimp featureservice backend to its ingress host", () => {
+    assert.equal(syncBaseUrl(undefined, "https://featureservice.testchimp.io"), "https://ingress.testchimp.io");
+    assert.equal(
+      syncBaseUrl(undefined, "https://featureservice-staging.testchimp.io/"),
+      "https://ingress-staging.testchimp.io"
+    );
+  });
+
+  it("keeps an explicit ingress URL and a self-hosted backend as they are", () => {
+    assert.equal(syncBaseUrl("https://edge.example.com", "https://featureservice.testchimp.io"), "https://edge.example.com");
+    assert.equal(syncBaseUrl(undefined, "https://testchimp.corp.example:8443"), "https://testchimp.corp.example:8443");
+  });
+});
 
 const ZERO = "0000000000000000000000000000000000000000";
 

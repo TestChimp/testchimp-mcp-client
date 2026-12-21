@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.7.1
+
+### Changed
+
+- `git-sync` and `git-history` send to the ingest edge by default (`https://ingress.testchimp.io`), which queues syncs durably. A `TESTCHIMP_BACKEND_URL` on a TestChimp host maps to that environment's ingress host (`featureservice-staging` to `ingress-staging`); `TESTCHIMP_INGRESS_URL` still wins, and a self-hosted backend is used as is.
+
+### Notes
+
+- No MCP tool change. `server.json` version is 2.7.1. Do not run `mcp-publisher` from this change.
+
 ## 2.7.0
 
 ### Added

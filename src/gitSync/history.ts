@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type { Logger, GitRunner, FetchLike, GitSyncResult } from "./core.js";
-import { DEFAULT_SYNC_BACKEND } from "./core.js";
+import { syncBaseUrl } from "./core.js";
 import { contextFromEnv, normalizeProvider, type Env, type EventReader, type GitRunContext } from "./providers.js";
 import { postJsonRetry, type Sleep } from "./http.js";
 
@@ -223,7 +223,7 @@ export async function runGitHistory(opts: HistoryOptions): Promise<GitSyncResult
     log.warning("TESTCHIMP_API_KEY is not set. Add your TestChimp CI key as a CI secret to start syncing. Skipping.");
     return { status: "skipped", reason: "NO_API_KEY" };
   }
-  const baseUrl = t(opts.ingressUrl) || t(opts.backendUrl) || DEFAULT_SYNC_BACKEND;
+  const baseUrl = syncBaseUrl(opts.ingressUrl, opts.backendUrl);
 
   const ctx = contextFromEnv(env, opts.readEvent);
   for (const [k, v] of Object.entries(opts.overrides ?? {})) {
