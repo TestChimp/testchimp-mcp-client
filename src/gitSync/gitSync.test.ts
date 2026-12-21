@@ -39,7 +39,7 @@ interface Call {
 function fakeFetch(handlers: Record<string, (body: any) => { status: number; json: unknown }>, calls: Call[]): FetchLike {
   return async (url, init) => {
     const route = new URL(url).pathname;
-    const body = JSON.parse(init.body);
+    const body = JSON.parse(init.body ?? "{}");
     calls.push({ route, body, key: init.headers["TestChimp-Api-Key"] });
     const out = (handlers[route] ?? (() => ({ status: 200, json: {} })))(body);
     return { status: out.status, text: async () => JSON.stringify(out.json) };

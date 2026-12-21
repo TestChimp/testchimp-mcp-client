@@ -194,7 +194,7 @@ export function buildCliProgram(): Command {
     const name = actionCommand.name();
     if (name === "save-binding" || name === "remove-binding" || name === "save-creds") return;
     // CI job: only the CI integration key from TESTCHIMP_API_KEY, never a bot binding or workspace creds.
-    if (name === "git-sync") return;
+    if (name === "git-sync" || name === "git-history") return;
     const { applyBotBinding, readBotBinding } = await import("../bots/bindingFile.js");
     const explicit = program.opts().bot as string | undefined;
     if (explicit) {
@@ -2855,6 +2855,43 @@ export function buildCliProgram(): Command {
       const projectId = String(opts.projectId).trim();
       const removed = removeProjectCredentials(projectId);
       console.log(JSON.stringify({ projectId, removed, credentialsPath: agentwatchCredentialsPath() }));
+    });
+
+  program
+    .command("git-history")
+    .description(
+      "CI: send commit metadata (sha, parents, first line of the message, time; no file content) so TestChimp can list branches " +
+        "and commits and compute release ranges without a provider API. Run it on every push, as its own job. " +
+        "Reads TESTCHIMP_API_KEY (a CI integration key). Exits 0 when the key is missing or a full git connection is active.",
+    )
+    .option("--provider <github|gitlab|bitbucket>", "Override the detected CI provider")
+    .option("--repository <owner/name>", "Override the detected repository path")
+    .option("--branch <name>", "Override the detected branch")
+    .option("--default-branch <name>", "Override the default branch")
+    .option("--before-sha <sha>", "Override the previous commit of the push")
+    .option("--after-sha <sha>", "Override the commit being reported")
+    .option("--host-url <url>", "Self-hosted GitLab / Bitbucket base URL")
+    .option("--seed", "Send the seed history again even when TestChimp already has it")
+    .option("--no-fetch", "Do not run git fetch (the checkout already has full commit history)")
+    .action(async (opts) => {
+      const { runGitHistory } = await import("../gitSync/history.js");
+      const result = await runGitHistory({
+        apiKey: process.env.TESTCHIMP_API_KEY ?? "",
+        ingressUrl: process.env.TESTCHIMP_INGRESS_URL?.trim(),
+        backendUrl: process.env.TESTCHIMP_BACKEND_URL?.trim(),
+        forceSeed: Boolean(opts.seed),
+        skipFetch: opts.fetch === false,
+        overrides: {
+          provider: opts.provider,
+          repository: opts.repository,
+          branch: opts.branch,
+          defaultBranch: opts.defaultBranch,
+          beforeSha: opts.beforeSha,
+          afterSha: opts.afterSha,
+          hostUrl: opts.hostUrl,
+        },
+      });
+      console.log(JSON.stringify(result));
     });
 
   program

@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, readdirSync, readFileSync, realpathSync, type Stats } from "node:fs";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { pollSyncResult, type Sleep } from "./http.js";
 import { loadGitSyncConfig, type GitSyncConfig } from "./config.js";
 import { expandOpenapiRoots, OAS_FILE, readSpecFile, resolveRefClosure, type RefClosure } from "./openapi.js";
 import { contextFromEnv, normalizeProvider, type Env, type EventReader, type GitRunContext } from "./providers.js";
@@ -25,7 +27,7 @@ export interface Logger {
 export type GitRunner = (args: string[]) => string;
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body: string },
+  init: { method: string; headers: Record<string, string>; body?: string },
 ) => Promise<{ status: number; text(): Promise<string> }>;
 
 export interface GitSyncOptions {
@@ -39,6 +41,9 @@ export interface GitSyncOptions {
   cwd?: string;
   logger?: Logger;
   fetchImpl?: FetchLike;
+  /** Test seam for the result poll. */
+  sleep?: Sleep;
+  pollIntervalMs?: number;
   git?: GitRunner;
   readEvent?: EventReader;
 }
@@ -570,7 +575,27 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     renamedFrom,
   };
   if (ctx.hostUrl) syncBody.hostUrl = ctx.hostUrl;
-  const sync = await postJson(fetchImpl, baseUrl, "/api/ci/git/sync", apiKey, syncBody);
+  // One id per run: a re-run of the same commit is a new sync (it must not be deduplicated against the last one).
+  const runId = randomUUID();
+  let step = 0;
+  const postSync = async (b: Record<string, unknown>) => {
+    const res = await postJson(fetchImpl, baseUrl, "/api/ci/git/sync", apiKey, {
+      ...b,
+      clientRunId: step++ === 0 ? runId : `${runId}:oas-${step - 1}`,
+    });
+    const eventId = res.status === 202 && res.json.pending ? (res.json.eventId as string | undefined) : undefined;
+    if (!eventId) return res;
+    const done = await pollSyncResult(fetchImpl, baseUrl, apiKey, eventId, {
+      sleep: opts.sleep,
+      intervalMs: opts.pollIntervalMs,
+    });
+    if (!done) {
+      log.warning(`Sync ${eventId} is queued but did not finish within 2 minutes; the server will still apply it.`);
+      return { status: 200, json: { accepted: true } };
+    }
+    return done;
+  };
+  const sync = await postSync(syncBody);
   if (sync.status === 409 || sync.json.reason === "FULL_GIT_CONNECTED") {
     log.info("Sync refused: full git connection active");
     return { status: "skipped", reason: "FULL_GIT_CONNECTED" };
@@ -585,7 +610,7 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     await resolveOpenapiGaps({
       gaps,
       closures: openapiClosures,
-      post: (b) => postJson(fetchImpl, baseUrl, "/api/ci/git/sync", apiKey, b),
+      post: (b) => postSync(b),
       body: followBody,
       cwd,
       log,
