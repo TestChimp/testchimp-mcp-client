@@ -2,8 +2,10 @@
  * `testchimp allow-required-tools`: pre-approve, in the user's coding agent, only the TestChimp tools the
  * onboarding and QA workflows need. No wildcards, shell commands or file edits are ever allowed.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { parse as parseToml } from "smol-toml";
 
 /** Tools that invite people, create projects or environments, fetch keys or send messages stay out on purpose. */
 export const REQUIRED_TOOLS: readonly string[] = [
@@ -41,6 +43,8 @@ interface Plan {
   file: string;
   entries: string[];
   content: string;
+  /** Files whose existing rules already approve every tool of this server, including the sensitive ones. */
+  blanket: string[];
 }
 
 interface Manual {
@@ -71,6 +75,43 @@ function repoRoot(cwd: string): string {
   }
 }
 
+function claudeBlanket(server: string, io: AllowIo): string[] {
+  const root = repoRoot(io.cwd);
+  const wide = [`mcp__${server}`, `mcp__${server}__*`, "mcp__*"];
+  return [
+    join(io.home, ".claude", "settings.json"),
+    join(root, ".claude", "settings.json"),
+    join(root, ".claude", "settings.local.json"),
+  ].filter((file) => {
+    try {
+      const allow = (JSON.parse(readFileSync(file, "utf8")) as { permissions?: { allow?: unknown } }).permissions?.allow;
+      return Array.isArray(allow) && allow.some((rule) => wide.includes(rule));
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Claude Code only git-ignores this file when it creates it itself. */
+function keepOutOfGit(file: string, print: (line: string) => void): void {
+  const cwd = dirname(dirname(file));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+  try {
+    git("check-ignore", "-q", file);
+    return;
+  } catch {
+    /* not ignored, or not a git repository */
+  }
+  try {
+    const exclude = resolve(cwd, git("rev-parse", "--git-path", "info/exclude"));
+    mkdirSync(dirname(exclude), { recursive: true });
+    appendFileSync(exclude, "\n.claude/settings.local.json\n");
+    print(`Added .claude/settings.local.json to ${exclude} so your approvals are not committed.`);
+  } catch {
+    print("Do not commit .claude/settings.local.json: these approvals are personal.");
+  }
+}
+
 function toJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
@@ -85,7 +126,12 @@ function planClaudeCode(server: string, io: AllowIo): Plan {
     throw new Error(`${file} has an unexpected "permissions" shape, so it was left unchanged.`);
   }
   const entries = REQUIRED_TOOLS.map((t) => `mcp__${server}__${t}`).filter((rule) => !allow.includes(rule));
-  return { file, entries, content: toJson({ ...settings, permissions: { ...permissions, allow: [...allow, ...entries] } }) };
+  return {
+    file,
+    entries,
+    content: toJson({ ...settings, permissions: { ...permissions, allow: [...allow, ...entries] } }),
+    blanket: claudeBlanket(server, io),
+  };
 }
 
 function planCursor(server: string, io: AllowIo): Plan | Manual {
@@ -105,44 +151,46 @@ function planCursor(server: string, io: AllowIo): Plan | Manual {
     };
   }
   const entries = all.filter((e) => !allow.includes(e));
-  return { file, entries, content: toJson({ ...config, mcpAllowlist: [...allow, ...entries] }) };
+  const blanket = allow.some((e) => e === `${server}:*` || e === "*:*") ? [file] : [];
+  return { file, entries, content: toJson({ ...config, mcpAllowlist: [...allow, ...entries] }), blanket };
 }
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+type TomlTable = Record<string, unknown>;
+
+function asTable(value: unknown): TomlTable | undefined {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as TomlTable) : undefined;
 }
 
 function planCodex(server: string, io: AllowIo): Plan | Manual {
   const file = join(io.env.CODEX_HOME?.trim() || join(io.home, ".codex"), "config.toml");
   const text = readText(file) ?? "";
-  const key = `(?:${escapeRegExp(server)}|"${escapeRegExp(server)}")`;
   const table = (tool: string) => `[mcp_servers.${server}.tools.${tool}]\napproval_mode = "approve"\n`;
-  const lines = text.split(/\r?\n/);
-  const header = lines.findIndex((l) => new RegExp(`^\\s*\\[\\s*mcp_servers\\.${key}\\s*\\]\\s*(#.*)?$`).test(l));
-  let inline = false;
-  for (let i = header + 1; header >= 0 && i < lines.length && !/^\s*\[/.test(lines[i]); i++) {
-    if (/^\s*tools\s*[.=]/.test(lines[i])) inline = true;
+  const manual = (why: string): Manual => ({
+    manual: [why, "Add the approvals where that server is configured:", ...REQUIRED_TOOLS.map(table)],
+  });
+  let config: TomlTable;
+  try {
+    config = parseToml(text) as TomlTable;
+  } catch {
+    throw new Error(`${file} is not valid TOML, so it was left unchanged.`);
   }
-  // A table for an undeclared server, or beside an inline `tools` value, would stop Codex loading the file.
-  if (header < 0 || inline) {
-    return {
-      manual: [
-        header < 0
-          ? `${file} does not declare [mcp_servers.${server}], so nothing was written.`
-          : `${file} defines tools for ${server} inline, so nothing was written.`,
-        "Add the approvals where that server is configured:",
-        ...REQUIRED_TOOLS.map(table),
-      ],
-    };
-  }
-  const missing = REQUIRED_TOOLS.filter(
-    (t) => !new RegExp(`^\\s*\\[\\s*mcp_servers\\.${key}\\.tools\\.(?:${t}|"${t}")\\s*\\]`, "m").test(text),
-  );
+  const declared = asTable(asTable(config.mcp_servers)?.[server]);
+  // A tools table for an undeclared server would stop Codex loading the file.
+  if (!declared) return manual(`${file} does not declare [mcp_servers.${server}], so nothing was written.`);
+  const tools = asTable(declared.tools) ?? {};
+  const missing = REQUIRED_TOOLS.filter((t) => !Object.hasOwn(tools, t));
   const separator = text.endsWith("\n") ? "\n" : "\n\n";
+  const content = `${text}${separator}${missing.map(table).join("\n")}`;
+  try {
+    parseToml(content);
+  } catch {
+    return manual(`${file} defines tools for ${server} in a form that cannot be extended, so nothing was written.`);
+  }
   return {
     file,
     entries: missing.map((t) => `${server}.${t}`),
-    content: `${text}${separator}${missing.map(table).join("\n")}`,
+    content,
+    blanket: declared.default_tools_approval_mode === "approve" ? [file] : [],
   };
 }
 
@@ -168,19 +216,25 @@ export async function allowRequiredTools(options: AllowOptions, io: AllowIo): Pr
     plan.manual.forEach(io.print);
     return "manual";
   }
+  plan.blanket.forEach((file) =>
+    io.print(`Warning: ${file} already approves every ${server} tool, including invites and keys. Remove that rule to be asked.`),
+  );
   if (plan.entries.length === 0) {
     io.print(`Nothing to add: ${plan.file} already allows the required TestChimp tools.`);
     return "unchanged";
   }
   io.print(`Will allow ${plan.entries.length} TestChimp tools in ${plan.file}:`);
   plan.entries.forEach((e) => io.print(`  ${e}`));
-  io.print("Inviting teammates, creating projects or environments and fetching keys will still ask.");
+  if (plan.blanket.length === 0) {
+    io.print("Inviting teammates, creating projects or environments and fetching keys will still ask.");
+  }
   if (!options.yes && !(await io.confirm?.())) {
     io.print("Nothing was changed. Run again with --yes to apply.");
     return "printed";
   }
   mkdirSync(dirname(plan.file), { recursive: true });
   writeFileSync(plan.file, plan.content);
+  if (options.host === "claude-code") keepOutOfGit(plan.file, io.print);
   io.print(`Updated ${plan.file}. Start a new session if you are still asked to approve these tools.`);
   return "written";
 }

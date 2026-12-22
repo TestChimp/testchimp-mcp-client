@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { parse as parseToml } from "smol-toml";
 import { TOOL_DEFINITIONS } from "../core/tools.js";
 import { REQUIRED_TOOLS, allowRequiredTools } from "./allowRequiredTools.js";
 import { buildCliProgram } from "./program.js";
@@ -127,4 +129,44 @@ test("the CLI exposes allow-required-tools", () => {
   const command = buildCliProgram().commands.find((c) => c.name() === "allow-required-tools");
   assert.ok(command);
   assert.deepEqual(command.options.map((o) => o.long).sort(), ["--host", "--server-name", "--yes"]);
+});
+
+test("codex never produces a config it cannot parse", async () => {
+  const base = '[mcp_servers.testchimp]\nurl = "u"\n';
+  for (const extra of [
+    '\n[mcp_servers.testchimp.tools]\nlist-projects = { approval_mode = "prompt" }\n',
+    '\n[mcp_servers.testchimp.tools]\nlist-projects.approval_mode = "prompt"\n',
+    "\n[mcp_servers.testchimp.tools.'list-projects']\napproval_mode = \"prompt\"\n",
+  ]) {
+    const d = sandbox();
+    const file = join(d.home, ".codex", "config.toml");
+    put(file, base + extra);
+    await run("codex", "testchimp", d);
+    const tools = (parseToml(readFileSync(file, "utf8")) as any).mcp_servers.testchimp.tools;
+    assert.equal(tools["list-projects"].approval_mode, "prompt");
+    assert.equal(tools["upsert-release"].approval_mode, "approve");
+  }
+});
+
+test("an existing blanket approval is reported instead of promising prompts", async () => {
+  const cases: Array<[string, (d: { repo: string; home: string }) => string, string]> = [
+    ["claude-code", (d) => join(d.home, ".claude", "settings.json"), '{"permissions":{"allow":["mcp__testchimp__*"]}}'],
+    ["claude-code", (d) => join(d.repo, ".claude", "settings.json"), '{"permissions":{"allow":["mcp__testchimp"]}}'],
+    ["codex", (d) => join(d.home, ".codex", "config.toml"), '[mcp_servers.testchimp]\nurl = "u"\ndefault_tools_approval_mode = "approve"\n'],
+    ["cursor", (d) => join(d.home, ".cursor", "permissions.json"), '{"mcpAllowlist":["testchimp:*"]}'],
+  ];
+  for (const [host, path, content] of cases) {
+    const d = sandbox();
+    put(path(d), content);
+    const { text } = await run(host, "testchimp", d);
+    assert.ok(text.includes(`Warning: ${path(d)}`), `${host}: ${text}`);
+    assert.doesNotMatch(text, /will still ask/);
+  }
+});
+
+test("claude-code settings are kept out of git", async () => {
+  const d = sandbox();
+  execFileSync("git", ["init", "-q"], { cwd: d.repo });
+  await run("claude-code", "testchimp", d);
+  execFileSync("git", ["check-ignore", "-q", ".claude/settings.local.json"], { cwd: d.repo });
 });
