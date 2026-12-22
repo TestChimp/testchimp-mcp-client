@@ -2119,7 +2119,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       "OAuth connections: list the TestChimp projects the signed-in user belongs to ({projectId, projectName, " +
       "repoUrl?, isDemo?}) and setupUrl. Used by /testchimp connect-project to bind a repo to a project. " +
-      "isDemo marks the built-in sample project, which is not a project for any repo. Needs no projectId.",
+      "isDemo marks the built-in sample project, which is not a project for any repo. While setup is unfinished " +
+      "the result also has next_step: tell the user what it says. Needs no projectId.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/list_my_projects", {}),
   },
@@ -2127,7 +2128,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     kebab: "create-project",
     description:
       "OAuth connections, organisation admins: create a TestChimp project for a repo that has none. Call " +
-      "list-projects first (isDemo entries do not count), confirm the project name with the user, and never " +
+      "list-projects first (isDemo entries do not count) and offer the web app link from its next_step; use this " +
+      "tool when the user would rather create it here. Confirm the project name with the user, and never " +
       "create a project the user did not ask for. Returns {projectId, projectName, workspaceUrl, created, " +
       "nextStep}; created is false when the user already had that project. No API key is returned: then " +
       "(a) repo open and TestChimp skill installed: continue /testchimp connect-project (get-project-credentials, " +

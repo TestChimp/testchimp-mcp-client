@@ -81,13 +81,13 @@ export function splitBindingArgs(args: Record<string, unknown>): {
 
 /** Sent to hosted clients (chat apps and coding agents) on initialize. */
 export const HOSTED_SERVER_INSTRUCTIONS =
-  "If there is no TestChimp project for the user's repo, or list-projects returns only a sample project " +
-  "(isDemo, named .DemoProject), offer to create one with create-project. Confirm the project name with the " +
-  "user first and never create a project they did not ask for. They can also create it in the web app: " +
-  "https://prod.testchimp.io/create-project. After create-project, follow its nextStep: with a repo open and " +
-  "the TestChimp skill installed, continue /testchimp connect-project; without the skill, install it with " +
-  "`npx skills add testchimphq/testchimp-skills -g -y` and ask the user to run /testchimp connect-project; " +
-  "with no repo open, ask the user to do that from their repo in a coding agent.";
+  "When starting work with TestChimp, call list-projects and follow its next_step if it has one. An account " +
+  "with no project of its own (none, or only the sample project: isDemo, named .DemoProject) should preferably " +
+  "finish setup in the TestChimp web app, using the link in next_step. If the user would rather do it here, " +
+  "confirm a project name with them and use create-project; never create a project they did not ask for. " +
+  "Then, in a coding agent with the repo open, install the TestChimp skill if it is missing " +
+  "(`npx skills add testchimphq/testchimp-skills -g -y`) and run /testchimp connect-project. In a chat app " +
+  "with no repo open, ask the user to do that in their coding agent.";
 
 /** McpServer with every TestChimp tool registered (shared by stdio and HTTP transports). */
 export function createMcpServer(options: CreateMcpServerOptions = {}): McpServer {

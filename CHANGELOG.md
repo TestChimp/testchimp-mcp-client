@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.8.1
+
+### Changed
+
+- Hosted server `instructions` and the `list-projects` / `create-project` descriptions: follow `next_step` from `list-projects`, preferring setup in the web app, with `create-project` as the fallback.
+
 ## 2.8.0
 
 ### Added
