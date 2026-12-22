@@ -4,11 +4,12 @@
 
 ### Added
 
-- `testchimp allow-required-tools --host <claude-code|codex|cursor> --server-name <name>`: pre-approve only the TestChimp tools the onboarding and QA workflows need.
+- `testchimp allow-required-tools --host <claude-code|codex|cursor> --server-name <name>`: pre-approve only the TestChimp tools the onboarding and QA workflows need. Works on macOS, Linux and Windows, including git worktrees.
 
 ### Changed
 
-- `get-onboarding-status` returns `releaseUrl` and `verifyTestsUrl` (needs a backend that sends them).
+- `get-onboarding-status` returns `verifyTestsUrl`; `get-release` (with a version) and `upsert-release` return `releaseUrl` for that release (needs a backend that sends them).
+- `mark-tests-for-review` applies whenever an agent changes an existing SmartTest, in any workflow.
 - Hosted server `instructions` and the `list-projects` / `create-project` descriptions: follow `next_step` from `list-projects`, preferring setup in the web app, with `create-project` as the fallback.
 - Agents are told to tell the user when the testchimp skill is missing, and to offer the install command.
 

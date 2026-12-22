@@ -999,7 +999,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "Fetch or list releases in the current project. Pass version for one release; set detail=GATE " +
       "for gate-oriented details (scope, per-environment priority×status test stats, open issue stats, " +
       "scan summaries, in-scope scenario/issue records). Omit version to list: optional environment, " +
-      "pageSize, pageToken, excludeArchived. Authenticated via project API key.",
+      "pageSize, pageToken, excludeArchived. With version, releaseUrl is that release's page: share it exactly " +
+      "as given. Authenticated via project API key.",
     inputSchema: S.getReleaseInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.getReleaseInput>;
@@ -1020,7 +1021,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "priorReleaseVersion, releaseType (MAJOR|MINOR|HOTFIX), lifecycleStatus, environment (create only), " +
       "dueDateMillis and branchId (update only, int64 strings), focusAreas (plans FileScope entries; " +
       "non-empty replaces; omit on create = full scenario set; omit/empty on update = unchanged). " +
-      "Response is { release, created }.",
+      "Response is { release, created, releaseUrl }.",
     inputSchema: S.upsertReleaseInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.upsertReleaseInput>;
@@ -1221,10 +1222,10 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     kebab: "mark-tests-for-review",
     description:
-      "Report existing SmartTests that an agent patched so humans can re-verify. " +
+      "Report existing SmartTests that an agent changed so humans can re-verify. " +
       "Always send per-test confidence 0–100 (higher = less need for human review). " +
-      "Do not read project config. Call only from fix-test-execution after test-incorrect patches " +
-      "(never from run-qa / create-tests; never for product-broken cases). " +
+      "Do not read project config. Call whenever you change an existing SmartTest, in any workflow " +
+      "(not for new tests, formatting-only edits, or product-broken cases). " +
       "Optional agentTraceability / workflowExecutionId / gitCommitSha / branchName.",
     inputSchema: S.markTestsForReviewInput,
     execute: async (args, { postMcp }) => {
@@ -1905,8 +1906,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       "Return this project's onboarding progress (project created, agent connected, project init, run QA, " +
       "create release, and follow-ups such as verifying a test) and `nextStepCommand`: the /testchimp command to suggest next, " +
-      "or empty when the next step happens in the TestChimp UI. Also returns releaseUrl and verifyTestsUrl when " +
-      "available: share them with the user exactly as given. Read-only. Call at the end of a workflow and " +
+      "or empty when the next step happens in the TestChimp UI. Also returns verifyTestsUrl when " +
+      "available: share it with the user exactly as given. Read-only. Call at the end of a workflow and " +
       "tell the user the next step.",
     inputSchema: S.getOnboardingStatusInput,
     execute: async (args, { postMcp }) => {

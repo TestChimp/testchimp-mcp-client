@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -15,7 +15,7 @@ const SENSITIVE = [
 ];
 
 function sandbox() {
-  const root = mkdtempSync(join(tmpdir(), "tc-allow-"));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "tc-allow-")));
   const repo = join(root, "repo");
   const home = join(root, "home");
   mkdirSync(join(repo, ".git"), { recursive: true });
@@ -169,4 +169,100 @@ test("claude-code settings are kept out of git", async () => {
   execFileSync("git", ["init", "-q"], { cwd: d.repo });
   await run("claude-code", "testchimp", d);
   execFileSync("git", ["check-ignore", "-q", ".claude/settings.local.json"], { cwd: d.repo });
+});
+
+function gitRepo() {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "tc-allow-git-")));
+  const repo = join(root, "repo");
+  const home = join(root, "home");
+  mkdirSync(repo);
+  mkdirSync(home);
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.email=t@example.test", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { cwd }).toString();
+  git(repo, "init", "-q");
+  git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+  const worktree = join(root, "wt");
+  git(repo, "worktree", "add", "-q", worktree);
+  return { repo, home, worktree, git };
+}
+
+async function claudeAt(cwd: string, home: string, extra: { platform?: NodeJS.Platform; env?: Record<string, string> } = {}) {
+  const out: string[] = [];
+  await allowRequiredTools(
+    { host: "claude-code", serverName: "testchimp", yes: true },
+    { cwd, home, env: extra.env ?? {}, platform: extra.platform ?? "linux", print: (l) => out.push(l) },
+  );
+  return out.join("\n");
+}
+
+const localSettings = (dir: string) => join(dir, ".claude", "settings.local.json");
+
+test("claude-code in a git worktree writes to the main checkout and keeps it out of git", async () => {
+  const d = gitRepo();
+  await claudeAt(d.worktree, d.home);
+  assert.ok(existsSync(localSettings(d.repo)));
+  assert.equal(existsSync(localSettings(d.worktree)), false);
+  assert.equal(d.git(d.repo, "status", "--porcelain"), "");
+});
+
+test("claude-code on Windows in a git worktree writes to that worktree", async () => {
+  const d = gitRepo();
+  await claudeAt(d.worktree, d.home, { platform: "win32" });
+  assert.ok(existsSync(localSettings(d.worktree)));
+  assert.equal(existsSync(localSettings(d.repo)), false);
+  assert.equal(d.git(d.worktree, "status", "--porcelain"), "");
+});
+
+test("claude-code on Windows writes next to the folder's existing .claude, or CLAUDE_PROJECT_DIR", async () => {
+  const d = gitRepo();
+  const app = join(d.repo, "app");
+  put(join(app, ".claude", "settings.json"), "{}");
+  mkdirSync(join(app, "src"));
+  await claudeAt(join(app, "src"), d.home, { platform: "win32" });
+  assert.ok(existsSync(localSettings(app)));
+  assert.equal(existsSync(localSettings(d.repo)), false);
+
+  const api = join(d.repo, "api");
+  mkdirSync(api);
+  await claudeAt(d.repo, d.home, { platform: "win32", env: { CLAUDE_PROJECT_DIR: api } });
+  assert.ok(existsSync(localSettings(api)));
+  // The subfolder file is untracked too, so it must be excluded at any depth.
+  assert.ok(!d.git(d.repo, "status", "--porcelain", "-uall").includes("settings.local.json"));
+});
+
+test("claude-code writes to the starting folder when the repository is the home directory", async () => {
+  const d = gitRepo();
+  const project = join(d.repo, "project");
+  mkdirSync(project);
+  await claudeAt(project, d.repo);
+  assert.ok(existsSync(localSettings(project)));
+});
+
+test("claude-code keeps CRLF line endings and accepts a byte order mark", async () => {
+  const d = sandbox();
+  put(localSettings(d.repo), '\uFEFF{\r\n  "model": "x"\r\n}\r\n');
+  await claudeAt(d.repo, d.home, { platform: "win32" });
+  const after = readFileSync(localSettings(d.repo), "utf8");
+  assert.equal(JSON.parse(after).model, "x");
+  assert.equal(after.replaceAll("\r\n", "").includes("\n"), false);
+});
+
+test("codex keeps CRLF line endings and accepts a byte order mark", async () => {
+  const d = sandbox();
+  const file = join(d.home, ".codex", "config.toml");
+  const before = '\uFEFF[mcp_servers.testchimp]\r\nurl = "u"\r\n';
+  put(file, before);
+  await run("codex", "testchimp", d);
+  const after = readFileSync(file, "utf8");
+  assert.ok(after.startsWith(before));
+  assert.ok(after.length > before.length);
+  assert.equal(after.replaceAll("\r\n", "").includes("\n"), false);
+});
+
+test("claude-code warns about a blanket rule in CLAUDE_CONFIG_DIR", async () => {
+  const d = sandbox();
+  const config = join(d.home, "elsewhere");
+  put(join(config, "settings.json"), JSON.stringify({ permissions: { allow: ["mcp__testchimp"] } }));
+  const text = await claudeAt(d.repo, d.home, { env: { CLAUDE_CONFIG_DIR: config } });
+  assert.match(text, /already approves every testchimp tool/);
 });
