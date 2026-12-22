@@ -261,9 +261,36 @@ export function selectOpenapiFiles(closures: Map<string, RefClosure>, changedPat
 /** Server limits per sync request (CiGitSyncService.MAX_FILES / MAX_TOTAL_CHARS). */
 export const MAX_SYNC_FILES = 2000;
 const MAX_SYNC_CHARS = 32 * 1024 * 1024;
+/** Serialized files per request; the ingest edge (Cloud Run, HTTP/1) refuses bodies over 32 MiB. */
+export const MAX_SYNC_REQUEST_BYTES = 28 * 1024 * 1024;
 
 function entrySize(entry: FileEntry): number {
   return entry.content != null ? entry.content.length : Buffer.from(entry.contentBase64 ?? "", "base64").length;
+}
+
+function entryWireBytes(entry: FileEntry): number {
+  return Buffer.byteLength(JSON.stringify(entry), "utf8");
+}
+
+function mb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Tests and plans go in one request, so a change set that cannot fit fails before anything is sent, naming the
+ * largest files (usually generated output committed under a mapped folder).
+ */
+export function assertFitsOneSyncRequest(files: FileEntry[]): void {
+  const sized = files.map((f) => ({ path: f.path, bytes: entryWireBytes(f), chars: entrySize(f) }));
+  const bytes = sized.reduce((n, f) => n + f.bytes, 0);
+  const chars = sized.reduce((n, f) => n + f.chars, 0);
+  if (bytes <= MAX_SYNC_REQUEST_BYTES && chars <= MAX_SYNC_CHARS && files.length <= MAX_SYNC_FILES) return;
+  const largest = [...sized].sort((a, b) => b.bytes - a.bytes).slice(0, 5).map((f) => `${f.path} (${mb(f.bytes)})`);
+  throw new Error(
+    `This sync does not fit in one request: ${files.length} files, ${mb(bytes)} ` +
+      `(limit ${MAX_SYNC_FILES} files, ${mb(MAX_SYNC_REQUEST_BYTES)}). Largest: ${largest.join(", ")}. ` +
+      "Move generated files out of the mapped folders or gitignore them, then run the job again.",
+  );
 }
 
 /**
@@ -274,9 +301,11 @@ function entrySize(entry: FileEntry): number {
 export function addOpenapiTrees(files: FileEntry[], trees: RefClosure[], cwd: string, log: Logger): void {
   const have = new Set(files.map((f) => f.path));
   let chars = files.reduce((n, e) => n + entrySize(e), 0);
+  let bytes = files.reduce((n, e) => n + entryWireBytes(e), 0);
   for (const tree of trees) {
     const add: FileEntry[] = [];
     let addChars = 0;
+    let addBytes = 0;
     let readable = true;
     for (const p of tree.files) {
       if (have.has(p)) continue;
@@ -287,17 +316,25 @@ export function addOpenapiTrees(files: FileEntry[], trees: RefClosure[], cwd: st
       }
       add.push(entry);
       addChars += entrySize(entry);
+      addBytes += entryWireBytes(entry);
     }
     if (!readable) {
       log.warning(`OpenAPI ${tree.root}: skipped, a referenced file could not be read.`);
-    } else if (files.length + add.length > MAX_SYNC_FILES || chars + addChars > MAX_SYNC_CHARS) {
-      log.warning(`OpenAPI ${tree.root}: skipped, it does not fit in one sync request (limit ${MAX_SYNC_FILES} files, 32 MB).`);
+    } else if (
+      files.length + add.length > MAX_SYNC_FILES ||
+      chars + addChars > MAX_SYNC_CHARS ||
+      bytes + addBytes > MAX_SYNC_REQUEST_BYTES
+    ) {
+      log.warning(
+        `OpenAPI ${tree.root}: skipped, it does not fit in one sync request (limit ${MAX_SYNC_FILES} files, ${mb(MAX_SYNC_REQUEST_BYTES)}).`,
+      );
     } else {
       for (const entry of add) {
         files.push(entry);
         have.add(entry.path);
       }
       chars += addChars;
+      bytes += addBytes;
     }
   }
 }
@@ -594,6 +631,7 @@ export async function runGitSync(opts: GitSyncOptions): Promise<GitSyncResult> {
     const entry = readTextFile(p, cwd);
     if (entry) files.push(entry);
   }
+  assertFitsOneSyncRequest(files);
   addOpenapiTrees(files, trees, cwd, log);
   log.info(`Syncing baseline=${baseline} files=${files.length} removed=${removed.length} branch=${ctx.branch}`);
 

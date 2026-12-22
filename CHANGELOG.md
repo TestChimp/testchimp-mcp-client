@@ -5,6 +5,7 @@
 ### Fixed
 
 - `git-sync` never sends files inside a `.testchimp/` folder within the mapped tests or plans folder, such as the raw coverage the Playwright reporter writes to `tests/.testchimp/coverage/raw/` when it was committed by mistake. One large committed coverage batch could push a sync past the request size limit and drop the whole commit. Deletions of such files are still sent, so anything an older client synced is cleared.
+- `git-sync` keeps each request under 28 MB once serialized (the ingest edge refuses bodies over 32 MiB). A change set of tests and plans that cannot fit fails before anything is sent and names the largest files; an OpenAPI tree that would push a request over is skipped with a warning, as for the file limit.
 
 ### Notes
 

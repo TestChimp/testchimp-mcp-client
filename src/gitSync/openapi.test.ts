@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { addOpenapiTrees, collectBaseline, listTriggerPaths, MAX_SYNC_FILES, runGitSync, selectOpenapiFiles, type FetchLike, type GitRunner } from "./core.js";
+import { addOpenapiTrees, assertFitsOneSyncRequest, MAX_SYNC_REQUEST_BYTES, collectBaseline, listTriggerPaths, MAX_SYNC_FILES, runGitSync, selectOpenapiFiles, type FetchLike, type GitRunner } from "./core.js";
 import { expandOpenapiRoots, extractLocalRefs, globMatcher, isGlob, resolveRefClosure, type RefClosure } from "./openapi.js";
 
 function write(dir: string, rel: string, content: string): void {
@@ -296,6 +296,23 @@ describe("git-sync request limits", () => {
     assert.equal(files.length, MAX_SYNC_FILES - 1);
     assert.ok(files.some((f) => f.path === "a.yaml") && !files.some((f) => f.path === "b.yaml" || f.path === "b2.yaml"));
     assert.match(log.warnings.join("\n"), /b\.yaml: skipped, it does not fit/);
+  });
+
+  it("an OpenAPI tree within the content limit but over the request size once escaped is skipped", () => {
+    const cwd = mkdtempSync(path.join(os.tmpdir(), "tc-oas-bytes-"));
+    write(cwd, "a.yaml", "openapi: 3.0.0\n");
+    const files = [{ path: "tests/big.ts", content: "\n".repeat(15 * 1024 * 1024) }];
+    const log = logger();
+    addOpenapiTrees(files, [{ root: "a.yaml", files: ["a.yaml"], complete: true, problems: [] }], cwd, log);
+    assert.deepEqual(files.map((f) => f.path), ["tests/big.ts"]);
+    assert.match(log.warnings.join("\n"), /a\.yaml: skipped, it does not fit/);
+  });
+
+  it("tests and plans that cannot fit one request fail before sending, naming the largest files", () => {
+    const small = { path: "tests/a.spec.ts", content: "test('a')" };
+    assert.doesNotThrow(() => assertFitsOneSyncRequest([small]));
+    const raw = { path: "tests/.cache/raw.json", content: "\"".repeat(MAX_SYNC_REQUEST_BYTES / 2 + 1) };
+    assert.throws(() => assertFitsOneSyncRequest([small, raw]), /does not fit in one request.*Largest: tests\/\.cache\/raw\.json/);
   });
 });
 
