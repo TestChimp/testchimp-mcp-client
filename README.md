@@ -39,6 +39,8 @@ The config **file path** depends on the host (e.g. Cursor often uses `<repo>/.cu
 
 ## CLI
 
+`testchimp allow-required-tools --host <claude-code|codex|cursor> --server-name <name> [--yes]` lets your coding agent run the TestChimp tools QA needs without asking for each one. It adds exact tool names only and lists them before writing.
+
 ```bash
 export TESTCHIMP_API_KEY=...   # required unless TESTCHIMP_OAUTH_TOKEN is set (often read from project MCP env; never commit keys)
 testchimp --help

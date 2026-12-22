@@ -193,6 +193,8 @@ export function buildCliProgram(): Command {
   program.hook("preAction", async (_root, actionCommand) => {
     const name = actionCommand.name();
     if (name === "save-binding" || name === "remove-binding" || name === "save-creds") return;
+    // Edits the coding agent's own settings; needs no TestChimp credentials.
+    if (name === "allow-required-tools") return;
     // CI job: only the CI integration key from TESTCHIMP_API_KEY, never a bot binding or workspace creds.
     if (name === "git-sync" || name === "git-history") return;
     const { applyBotBinding, readBotBinding } = await import("../bots/bindingFile.js");
@@ -215,6 +217,36 @@ export function buildCliProgram(): Command {
     const used = applyWorkspaceCredsFallback(process.env, process.cwd(), stderrProgress);
     if (used) stderrProgress(`Using the project API key from ${used} (TESTCHIMP_API_KEY not set)`);
   });
+
+  program
+    .command("allow-required-tools")
+    .description("Allow your coding agent to run the TestChimp tools QA needs without asking for each one")
+    .requiredOption("--host <host>", "claude-code, codex or cursor")
+    .requiredOption("--server-name <name>", "TestChimp MCP server name, as shown in the agent's tool names")
+    .option("--yes", "Apply without asking")
+    .action(async (opts) => {
+      const { allowRequiredTools } = await import("./allowRequiredTools.js");
+      const { homedir } = await import("node:os");
+      const { createInterface } = await import("node:readline/promises");
+      const confirm = async () => {
+        const rl = createInterface({ input: process.stdin, output: process.stderr });
+        try {
+          return /^y(es)?$/i.test((await rl.question("Apply? [y/N] ")).trim());
+        } finally {
+          rl.close();
+        }
+      };
+      await allowRequiredTools(
+        { host: String(opts.host), serverName: String(opts.serverName), yes: Boolean(opts.yes) },
+        {
+          cwd: process.cwd(),
+          home: homedir(),
+          env: process.env,
+          print: (line) => console.log(line),
+          confirm: process.stdin.isTTY ? confirm : undefined,
+        },
+      );
+    });
 
   program
     .command("mcp")

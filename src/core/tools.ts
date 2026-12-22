@@ -1905,7 +1905,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       "Return this project's onboarding progress (repo, project-init, agent connected, plans, run QA, first " +
       "results, verified test, release test run) and `nextStepCommand`: the /testchimp command to suggest next, " +
-      "or empty when the next step happens in the TestChimp UI. Read-only. Call at the end of a workflow and " +
+      "or empty when the next step happens in the TestChimp UI. Also returns releaseUrl and verifyTestsUrl when " +
+      "available: share them with the user exactly as given. Read-only. Call at the end of a workflow and " +
       "tell the user the next step.",
     inputSchema: S.getOnboardingStatusInput,
     execute: async (args, { postMcp }) => {

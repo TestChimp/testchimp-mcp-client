@@ -1,0 +1,130 @@
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { TOOL_DEFINITIONS } from "../core/tools.js";
+import { REQUIRED_TOOLS, allowRequiredTools } from "./allowRequiredTools.js";
+import { buildCliProgram } from "./program.js";
+
+const SENSITIVE = [
+  "invite-team-members", "ephemeral-environment", "destroy-ephemeral-environment", "get-project-credentials",
+  "create-project", "create-security-scan", "send-feedback", "ask-user-question-async",
+];
+
+function sandbox() {
+  const root = mkdtempSync(join(tmpdir(), "tc-allow-"));
+  const repo = join(root, "repo");
+  const home = join(root, "home");
+  mkdirSync(join(repo, ".git"), { recursive: true });
+  mkdirSync(home, { recursive: true });
+  return { repo, home };
+}
+
+function put(path: string, content: string) {
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(path, content);
+}
+
+function run(host: string, serverName: string, dirs: { repo: string; home: string }, extra: { yes?: boolean; confirm?: () => Promise<boolean> } = { yes: true }) {
+  const out: string[] = [];
+  return allowRequiredTools(
+    { host, serverName, yes: extra.yes },
+    { cwd: dirs.repo, home: dirs.home, env: {}, print: (l) => out.push(l), confirm: extra.confirm },
+  ).then((result) => ({ result, text: out.join("\n") }));
+}
+
+test("every required tool exists in the tool catalog and none is sensitive", () => {
+  const known = new Set(TOOL_DEFINITIONS.map((t) => t.kebab));
+  assert.deepEqual(REQUIRED_TOOLS.filter((t) => !known.has(t)), []);
+  assert.deepEqual(REQUIRED_TOOLS.filter((t) => SENSITIVE.includes(t) || t.includes("*")), []);
+  assert.equal(new Set(REQUIRED_TOOLS).size, REQUIRED_TOOLS.length);
+});
+
+test("claude-code merges exact tool rules at the repo root and keeps other keys", async () => {
+  const d = sandbox();
+  const file = join(d.repo, ".claude", "settings.local.json");
+  put(file, JSON.stringify({ model: "x", permissions: { allow: ["Bash(ls)", "mcp__plugin_testchimp_testchimp__list-projects"], deny: ["Read(.env)"] } }));
+  mkdirSync(join(d.repo, "src"));
+  await run("claude-code", "plugin_testchimp_testchimp", { repo: join(d.repo, "src"), home: d.home });
+  const settings = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(settings.model, "x");
+  assert.deepEqual(settings.permissions.deny, ["Read(.env)"]);
+  assert.equal(settings.permissions.allow[0], "Bash(ls)");
+  assert.equal(settings.permissions.allow.length, 1 + REQUIRED_TOOLS.length);
+  assert.equal(new Set(settings.permissions.allow).size, settings.permissions.allow.length);
+  assert.ok(!settings.permissions.allow.some((r: string) => r.includes("*")));
+});
+
+test("codex adds only missing tool approvals and keeps the rest byte for byte", async () => {
+  const d = sandbox();
+  const file = join(d.home, ".codex", "config.toml");
+  const before = '# mine\nmodel = "o"\n\n[mcp_servers.testchimp]\nurl = "https://example.test/mcp"\n\n[mcp_servers.testchimp.tools.list-projects]\napproval_mode = "prompt"\n';
+  put(file, before);
+  await run("codex", "testchimp", d);
+  const after = readFileSync(file, "utf8");
+  assert.ok(after.startsWith(before));
+  assert.equal(after.split("[mcp_servers.testchimp.tools.list-projects]").length, 2);
+  assert.ok(after.includes('[mcp_servers.testchimp.tools.upsert-release]\napproval_mode = "approve"'));
+  await run("codex", "testchimp", d);
+  assert.equal(readFileSync(file, "utf8"), after);
+});
+
+test("codex does not write when the server is not declared or tools are defined inline", async () => {
+  for (const before of ['model = "o"\n', '[mcp_servers.testchimp]\nurl = "u"\ntools = { }\n']) {
+    const d = sandbox();
+    const file = join(d.home, ".codex", "config.toml");
+    put(file, before);
+    const { text } = await run("codex", "testchimp", d);
+    assert.equal(readFileSync(file, "utf8"), before);
+    assert.match(text, /approval_mode = "approve"/);
+  }
+});
+
+test("cursor adds to an existing mcpAllowlist only", async () => {
+  const d = sandbox();
+  const file = join(d.home, ".cursor", "permissions.json");
+  const without = await run("cursor", "testchimp", d);
+  assert.equal(existsSync(file), false);
+  assert.match(without.text, /testchimp:list-projects/);
+  put(file, JSON.stringify({ mcpAllowlist: ["a:b"], other: 1 }));
+  await run("cursor", "testchimp", d);
+  const config = JSON.parse(readFileSync(file, "utf8"));
+  assert.equal(config.other, 1);
+  assert.equal(config.mcpAllowlist[0], "a:b");
+  assert.equal(config.mcpAllowlist.length, 1 + REQUIRED_TOOLS.length);
+});
+
+test("an unreadable settings file is reported and left alone", async () => {
+  const d = sandbox();
+  const file = join(d.repo, ".claude", "settings.local.json");
+  put(file, "{ // comment\n}");
+  await assert.rejects(run("claude-code", "testchimp", d), /left unchanged/);
+  assert.equal(readFileSync(file, "utf8"), "{ // comment\n}");
+});
+
+test("refuses other servers, unsafe names and unknown hosts", async () => {
+  const d = sandbox();
+  await assert.rejects(run("claude-code", "github", d), /testchimp/);
+  await assert.rejects(run("claude-code", "testchimp*", d), /server name/i);
+  await assert.rejects(run("claude-code", "testchimp__x y", d), /server name/i);
+  await assert.rejects(run("vim", "testchimp", d), /host/i);
+});
+
+test("without --yes it only prints unless the user confirms", async () => {
+  const d = sandbox();
+  const file = join(d.repo, ".claude", "settings.local.json");
+  const printed = await run("claude-code", "claude_ai_TestChimp", d, {});
+  assert.equal(existsSync(file), false);
+  assert.match(printed.text, /mcp__claude_ai_TestChimp__list-projects/);
+  await run("claude-code", "claude_ai_TestChimp", d, { confirm: async () => false });
+  assert.equal(existsSync(file), false);
+  await run("claude-code", "claude_ai_TestChimp", d, { confirm: async () => true });
+  assert.equal(existsSync(file), true);
+});
+
+test("the CLI exposes allow-required-tools", () => {
+  const command = buildCliProgram().commands.find((c) => c.name() === "allow-required-tools");
+  assert.ok(command);
+  assert.deepEqual(command.options.map((o) => o.long).sort(), ["--host", "--server-name", "--yes"]);
+});
