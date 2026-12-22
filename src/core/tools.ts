@@ -2118,9 +2118,25 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     kebab: "list-projects",
     description:
       "OAuth connections: list the TestChimp projects the signed-in user belongs to ({projectId, projectName, " +
-      "repoUrl?}). Used by /testchimp connect-project to bind a repo to a project. Needs no projectId.",
+      "repoUrl?, isDemo?}) and setupUrl. Used by /testchimp connect-project to bind a repo to a project. " +
+      "isDemo marks the built-in sample project, which is not a project for any repo. Needs no projectId.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/list_my_projects", {}),
+  },
+  {
+    kebab: "create-project",
+    description:
+      "OAuth connections, organisation admins: create a TestChimp project for a repo that has none. Call " +
+      "list-projects first (isDemo entries do not count), confirm the project name with the user, and never " +
+      "create a project the user did not ask for. Returns {projectId, projectName, workspaceUrl, created, " +
+      "nextStep}; created is false when the user already had that project. No API key is returned: then " +
+      "(a) repo open and TestChimp skill installed: continue /testchimp connect-project (get-project-credentials, " +
+      "write .testchimp/creds.json, get-eaas-config). (b) repo open, skill missing: run " +
+      "`npx skills add testchimphq/testchimp-skills -g -y`, then ask the user to run /testchimp connect-project. " +
+      "(c) no repo open (for example a chat app): ask the user to open the repo in a coding agent, install the " +
+      "skill if missing, and run /testchimp connect-project.",
+    inputSchema: S.createProjectInput,
+    execute: async (args, { postMcp }) => postMcp("/api/mcp/create_project", args),
   },
   {
     kebab: "get-project-credentials",

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2.8.0
+
+### Added
+
+- `create-project` (`POST /api/mcp/create_project`, OAuth connections only, organisation admins): create a project for a repo that has none. Returns `{projectId, projectName, workspaceUrl, created, nextStep}`, never an API key. Also a CLI command. Needs a backend with the endpoint.
+- Hosted server `instructions`: offer to create a project when the user has none or only the sample project.
+
+### Changed
+
+- `list-projects` results mark the sample project with `isDemo` and include `setupUrl`.
+
 ## 2.7.2
 
 ### Fixed

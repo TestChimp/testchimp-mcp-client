@@ -125,6 +125,7 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotationsHints> = {
   "compare-perf-to-baseline": readOnly("Compare Perf To Baseline"),
   "get-project-init-status": readOnly("Get Project Init Status"),
   "list-projects": readOnly("List Projects"),
+  "create-project": mutating("Create Project", { idempotent: true }),
   "get-onboarding-status": readOnly("Get Onboarding Status"),
   "update-project-init-status": mutating("Update Project Init Status", { idempotent: true }),
   "get-git-folder-mapping": readOnly("Get Git Folder Mapping"),

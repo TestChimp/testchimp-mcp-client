@@ -2533,6 +2533,22 @@ export function buildCliProgram(): Command {
     });
 
   program
+    .command("create-project")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "create-project")!.description)
+    .option("--project-name <name>", "name of the new project (confirm it with the user first)")
+    .option("--project-type <type>", "web (default), android, ios, mobile or multi_platform")
+    .option("--initial-url <url>", "URL of the app under test")
+    .addOption(jsonInputOption())
+    .action(async (opts) => {
+      const flags = {
+        ...(opts.projectName ? { projectName: opts.projectName } : {}),
+        ...(opts.projectType ? { projectType: opts.projectType } : {}),
+        ...(opts.initialUrl ? { initialUrl: opts.initialUrl } : {}),
+      };
+      console.log(await runTool("create-project", mergeBodies(flags, opts.jsonInput), { postMcp }));
+    });
+
+  program
     .command("get-project-credentials")
     .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-project-credentials")!.description)
     .action(async () => {

@@ -245,8 +245,8 @@ describe("MCP API 2.0 consolidations", () => {
   }
 
   it("registers 100 MCP 2.0 tools", () => {
-    assert.equal(TOOL_DEFINITIONS.length, 103);
-    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 103);
+    assert.equal(TOOL_DEFINITIONS.length, 104);
+    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 104);
   });
 
   it("advertises extended get-org-capabilities fields", () => {
@@ -1633,6 +1633,32 @@ describe("get-onboarding-status", () => {
 
   it("is annotated read-only", () => {
     assert.equal(annotationsForTool("get-onboarding-status").readOnlyHint, true);
+  });
+});
+
+describe("create-project", () => {
+  it("posts the arguments to /api/mcp/create_project", async () => {
+    let request: { path: string; body: unknown } | undefined;
+
+    await runTool(
+      "create-project",
+      { projectName: "shop", initialUrl: "https://shop.example" },
+      {
+        postMcp: async (path, body) => {
+          request = { path, body };
+          return "{}";
+        },
+      },
+    );
+
+    assert.deepEqual(request, {
+      path: "/api/mcp/create_project",
+      body: { projectName: "shop", initialUrl: "https://shop.example" },
+    });
+  });
+
+  it("requires a project name", async () => {
+    await assert.rejects(() => runTool("create-project", {}, { postMcp: async () => "{}" }));
   });
 });
 

@@ -79,11 +79,24 @@ export function splitBindingArgs(args: Record<string, unknown>): {
   return { toolArgs, projectApiKey: key, projectId: project, botId: bot };
 }
 
+/** Sent to hosted clients (chat apps and coding agents) on initialize. */
+export const HOSTED_SERVER_INSTRUCTIONS =
+  "If there is no TestChimp project for the user's repo, or list-projects returns only a sample project " +
+  "(isDemo, named .DemoProject), offer to create one with create-project. Confirm the project name with the " +
+  "user first and never create a project they did not ask for. They can also create it in the web app: " +
+  "https://prod.testchimp.io/create-project. After create-project, follow its nextStep: with a repo open and " +
+  "the TestChimp skill installed, continue /testchimp connect-project; without the skill, install it with " +
+  "`npx skills add testchimphq/testchimp-skills -g -y` and ask the user to run /testchimp connect-project; " +
+  "with no repo open, ask the user to do that from their repo in a coding agent.";
+
 /** McpServer with every TestChimp tool registered (shared by stdio and HTTP transports). */
 export function createMcpServer(options: CreateMcpServerOptions = {}): McpServer {
   const server = new McpServer(
     { name: "testchimp", version: PACKAGE_VERSION },
-    { capabilities: { tools: {}, logging: {} } }
+    {
+      capabilities: { tools: {}, logging: {} },
+      ...(options.bindingArgs ? { instructions: HOSTED_SERVER_INSTRUCTIONS } : {}),
+    }
   );
 
   for (const def of TOOL_DEFINITIONS) {

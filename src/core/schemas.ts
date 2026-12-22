@@ -497,6 +497,12 @@ export const manageTestRunInput = z
 
 export const emptyInput = z.object({});
 
+export const createProjectInput = z.object({
+  projectName: z.string().trim().min(1).max(100).describe("Name for the new project, confirmed with the user"),
+  projectType: z.enum(["web", "android", "ios", "mobile", "multi_platform"]).optional().describe("Default: web"),
+  initialUrl: z.string().trim().max(2048).optional().describe("URL of the app under test"),
+});
+
 export const getOnboardingStatusInput = z.object({
   userId: z
     .string()
