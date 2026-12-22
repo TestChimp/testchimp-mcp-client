@@ -85,9 +85,10 @@ export const HOSTED_SERVER_INSTRUCTIONS =
   "with no project of its own (none, or only the sample project: isDemo, named .DemoProject) should preferably " +
   "finish setup in the TestChimp web app, using the link in next_step. If the user would rather do it here, " +
   "confirm a project name with them and use create-project; never create a project they did not ask for. " +
-  "Then, in a coding agent with the repo open, install the TestChimp skill if it is missing " +
-  "(`npx skills add testchimphq/testchimp-skills -g -y`) and run /testchimp connect-project. In a chat app " +
-  "with no repo open, ask the user to do that in their coding agent.";
+  "If the testchimp skill is not among your available skills, tell the user TestChimp needs it: in a coding " +
+  "agent, offer to run `npx skills add testchimphq/testchimp-skills -g -y` and run it once they agree; in a " +
+  "chat app, ask them to run it for their coding agent. In a repo with no .testchimp/creds.json, then run " +
+  "/testchimp connect-project.";
 
 /** McpServer with every TestChimp tool registered (shared by stdio and HTTP transports). */
 export function createMcpServer(options: CreateMcpServerOptions = {}): McpServer {

@@ -5,6 +5,7 @@
 ### Changed
 
 - Hosted server `instructions` and the `list-projects` / `create-project` descriptions: follow `next_step` from `list-projects`, preferring setup in the web app, with `create-project` as the fallback.
+- Agents are told to tell the user when the testchimp skill is missing, and to offer the install command.
 
 ## 2.8.0
 

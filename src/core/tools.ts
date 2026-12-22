@@ -2119,8 +2119,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       "OAuth connections: list the TestChimp projects the signed-in user belongs to ({projectId, projectName, " +
       "repoUrl?, isDemo?}) and setupUrl. Used by /testchimp connect-project to bind a repo to a project. " +
-      "isDemo marks the built-in sample project, which is not a project for any repo. While setup is unfinished " +
-      "the result also has next_step: tell the user what it says. Needs no projectId.",
+      "isDemo marks the built-in sample project, which is not a project for any repo. next_step says what to do " +
+      "or check next, including installing the testchimp skill: follow it. Needs no projectId.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/list_my_projects", {}),
   },
