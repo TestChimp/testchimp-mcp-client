@@ -164,6 +164,8 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
   const headSha = reportLayer ? await repo.resolveCommit("HEAD") : "";
   const childEnv = {
     ...env,
+    TESTCHIMP_ENABLE_CODE_COVERAGE: "1",
+    // Older reporters read only this name.
     TESTCHIMP_CODE_COVERAGE: "1",
     TESTCHIMP_COVERAGE_BATCH_ID: batchId,
   };
