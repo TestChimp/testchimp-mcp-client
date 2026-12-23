@@ -34,8 +34,8 @@
       "environmentVariables": [
         {
           "name": "TESTCHIMP_API_KEY",
-          "description": "TestChimp project API key (Project Settings in TestChimp)",
-          "isRequired": true,
+          "description": "Project API key for CI. Locally, run `testchimp login` instead.",
+          "isRequired": false,
           "isSecret": true,
           "format": "string"
         },
