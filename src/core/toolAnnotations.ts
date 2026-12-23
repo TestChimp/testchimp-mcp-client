@@ -130,6 +130,8 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotationsHints> = {
   "update-project-init-status": mutating("Update Project Init Status", { idempotent: true }),
   "get-git-folder-mapping": readOnly("Get Git Folder Mapping"),
   "update-git-folder-mapping": mutating("Update Git Folder Mapping", { destructive: true, idempotent: true }),
+  "get-release-branch": readOnly("Get Release Branch"),
+  "update-release-branch": mutating("Update Release Branch", { destructive: true, idempotent: true }),
   "invite-team-members": mutating("Invite Team Members"),
   "list-related-perf-tests": readOnly("List Related Perf Tests"),
   "list-api-operation-interactions": readOnly("List API Operation Interactions"),

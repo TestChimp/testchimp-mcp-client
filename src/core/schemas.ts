@@ -608,6 +608,18 @@ export const updateGitFolderMappingInput = z.object({
   repository_full_name: z.string().optional(),
 });
 
+export const updateReleaseBranchInput = z
+  .object({
+    releaseBranchName: z
+      .string()
+      .optional()
+      .describe("Branch releases are made from. Empty string resets to the repository default branch."),
+    release_branch_name: z.string().optional(),
+  })
+  .refine((a) => a.releaseBranchName !== undefined || a.release_branch_name !== undefined, {
+    message: "releaseBranchName is required (empty string = repository default)",
+  });
+
 export const inviteTeamMembersInput = z.object({
   emails: z
     .array(z.string().min(3).max(254))

@@ -1167,6 +1167,29 @@ export function buildCliProgram(): Command {
     });
 
   program
+    .command("get-release-branch")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "get-release-branch")!.description)
+    .addOption(jsonInputOption())
+    .action(async (opts) => {
+      const merged = mergeBodies({}, opts.jsonInput);
+      const out = await runTool("get-release-branch", merged, { postMcp });
+      console.log(out);
+    });
+
+  program
+    .command("update-release-branch")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "update-release-branch")!.description)
+    .addOption(jsonInputOption())
+    .option("--release-branch <name>", "Branch releases are made from (empty string = repository default)")
+    .action(async (opts) => {
+      const body: Record<string, unknown> = {};
+      if (opts.releaseBranch !== undefined) body.releaseBranchName = opts.releaseBranch;
+      const merged = mergeBodies(body, opts.jsonInput);
+      const out = await runTool("update-release-branch", merged, { postMcp });
+      console.log(out);
+    });
+
+  program
     .command("invite-team-members")
     .description(TOOL_DEFINITIONS.find((t) => t.kebab === "invite-team-members")!.description)
     .addOption(jsonInputOption())

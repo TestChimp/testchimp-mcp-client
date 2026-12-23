@@ -1958,6 +1958,24 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
+    kebab: "get-release-branch",
+    description:
+      "Return the branch this project's releases are made from (empty = repository default). A verified test needs a second look only when its code changes there.",
+    inputSchema: S.emptyInput,
+    execute: async (_args, { postMcp }) => postMcp("/api/mcp/get_release_branch", {}),
+  },
+  {
+    kebab: "update-release-branch",
+    description:
+      "Set the branch releases are made from. Confirm the branch with the user first. branch_seen false means TestChimp has not seen that branch yet: check the spelling with the user.",
+    inputSchema: S.updateReleaseBranchInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.updateReleaseBranchInput>;
+      const name = (a.releaseBranchName ?? a.release_branch_name ?? "").trim();
+      return postMcp("/api/mcp/update_release_branch", { release_branch_name: name });
+    },
+  },
+  {
     kebab: "invite-team-members",
     description:
       "Invite teammates (by email) to the TestChimp organization so they can access this project. Each invitee " +

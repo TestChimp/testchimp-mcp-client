@@ -245,8 +245,8 @@ describe("MCP API 2.0 consolidations", () => {
   }
 
   it("registers 100 MCP 2.0 tools", () => {
-    assert.equal(TOOL_DEFINITIONS.length, 104);
-    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 104);
+    assert.equal(TOOL_DEFINITIONS.length, 106);
+    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 106);
   });
 
   it("advertises extended get-org-capabilities fields", () => {
@@ -1685,5 +1685,38 @@ describe("list-projects", () => {
 
     assert.deepEqual(request, { path: "/api/mcp/list_my_projects", body: {} });
     assert.deepEqual(JSON.parse(result), JSON.parse(response));
+  });
+});
+
+describe("release branch tools", () => {
+  const capture = async (kebab: string, args: Record<string, unknown>) => {
+    const calls: Array<[string, unknown]> = [];
+    await runTool(kebab, args, {
+      postMcp: async (path: string, body: unknown) => {
+        calls.push([path, body]);
+        return "{}";
+      },
+    });
+    return calls;
+  };
+
+  it("get-release-branch posts to its endpoint", async () => {
+    assert.deepEqual(await capture("get-release-branch", {}), [["/api/mcp/get_release_branch", {}]]);
+  });
+
+  it("update-release-branch sends the branch under release_branch_name", async () => {
+    const expected = [["/api/mcp/update_release_branch", { release_branch_name: "develop" }]];
+    assert.deepEqual(await capture("update-release-branch", { releaseBranchName: "develop" }), expected);
+    assert.deepEqual(await capture("update-release-branch", { release_branch_name: "develop" }), expected);
+  });
+
+  it("update-release-branch sends an empty string, which means the repository default", async () => {
+    assert.deepEqual(await capture("update-release-branch", { releaseBranchName: "" }), [
+      ["/api/mcp/update_release_branch", { release_branch_name: "" }],
+    ]);
+  });
+
+  it("update-release-branch refuses a call with no branch at all", async () => {
+    await assert.rejects(capture("update-release-branch", {}));
   });
 });

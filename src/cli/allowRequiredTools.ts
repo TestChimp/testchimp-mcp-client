@@ -11,6 +11,7 @@ import { parse as parseToml } from "smol-toml";
 export const REQUIRED_TOOLS: readonly string[] = [
   "list-projects", "get-eaas-config", "report-agent-action", "get-onboarding-status",
   "get-project-init-status", "update-project-init-status", "get-git-folder-mapping", "update-git-folder-mapping",
+  "get-release-branch", "update-release-branch",
   "get-user-stories", "get-test-scenarios", "list-test-scenarios-for-scope", "create-user-story",
   "create-test-scenario", "update-user-story", "update-test-scenario", "get-requirement-coverage",
   "get-plans-support-file", "upsert-plans-support-file", "get-policies", "upsert-policy",

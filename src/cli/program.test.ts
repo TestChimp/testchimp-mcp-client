@@ -340,3 +340,11 @@ describe("CLI feature flag coverage commands", () => {
     );
   });
 });
+
+describe("CLI release branch commands", () => {
+  it("offers get-release-branch and update-release-branch --release-branch", () => {
+    const program = buildCliProgram();
+    assert.ok(releaseCommand(program, "get-release-branch"));
+    assert.ok(optionFlags(program, "update-release-branch").includes("--release-branch <name>"));
+  });
+});
