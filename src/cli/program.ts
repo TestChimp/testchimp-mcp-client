@@ -273,12 +273,11 @@ export function buildCliProgram(): Command {
   program
     .command("upload-perf")
     .description("Upload a k6 run saved for your testchimp login (used by k6/scripts)")
-    .argument("[dir]", "Folder holding report.json and timeseries.json")
-    .option("--complete-batch <id>", "Also finish this perf batch")
-    .action(async (dir, opts) => {
+    .argument("<dir>", "Folder holding report.json and timeseries.json")
+    .action(async (dir: string) => {
       const { uploadPerf } = await import("../perf/uploadPerf.js");
       const { postIngress } = await import("../core/client.js");
-      await uploadPerf({ dir, completeBatch: opts.completeBatch, post: postIngress });
+      await uploadPerf({ dir, post: postIngress });
       stderrProgress("Perf results uploaded.");
     });
 

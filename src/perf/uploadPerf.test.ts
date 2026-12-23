@@ -12,17 +12,16 @@ describe("uploadPerf", () => {
     return "{}";
   };
 
-  it("sends the report, then its timeseries, then completes the batch", async () => {
+  it("sends the report, then its timeseries, and nothing else", async () => {
     const dir = mkdtempSync(join(tmpdir(), "tc-perf-"));
     writeFileSync(join(dir, "report.json"), '{"runId":"r-1"}');
     writeFileSync(join(dir, "timeseries.json"), '{"runId":"r-1","points":[]}');
     sent.length = 0;
-    await uploadPerf({ dir, completeBatch: "b-1", post });
+    await uploadPerf({ dir, post });
     assert.deepEqual(
       sent.map(([path]) => path),
-      ["/api/ingest_perf_run_report", "/api/ingest_perf_run_timeseries", "/api/complete_perf_batch_invocation"],
+      ["/api/ingest_perf_run_report", "/api/ingest_perf_run_timeseries"],
     );
-    assert.deepEqual(sent[2][1], { batchInvocationId: "b-1" });
   });
 
   it("fails when a named folder holds no report", async () => {
