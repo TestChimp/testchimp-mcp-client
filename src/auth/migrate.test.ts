@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
@@ -105,5 +105,41 @@ describe("migrate from creds.json to project.json", () => {
     assert.equal(creds.projectId, "p-1");
     assert.match(lines.join("\n"), /\.mcp\.json/);
     assert.doesNotMatch(lines.join("\n"), new RegExp(KEY));
+  });
+
+  describe("a repo set up with .testchimp/mcp.json", () => {
+    const writeMcp = (env: Record<string, string>) =>
+      writeFileSync(join(repo, ".testchimp", "mcp.json"), JSON.stringify({ mcpServers: { TestChimp: { env } } }));
+    beforeEach(() => rmSync(join(repo, ".testchimp", "creds.json")));
+
+    it("writes project.json from the testchimp server env and leaves mcp.json alone", async () => {
+      await logIn();
+      writeMcp({ TESTCHIMP_API_KEY: KEY, TESTCHIMP_PROJECT_ID: "p-2", TESTCHIMP_BACKEND_URL: fake.url });
+      const before = read(".testchimp", "mcp.json");
+
+      await runMigrate(ctx());
+
+      assert.deepEqual(JSON.parse(read(".testchimp", "project.json")), { schemaVersion: 1, projectId: "p-2", backendUrl: fake.url });
+      assert.equal(read(".testchimp", "mcp.json"), before);
+      assert.match(read(".gitignore"), /^\.testchimp\/mcp\.json$/m);
+      assert.match(lines.join("\n"), /\.testchimp\/mcp\.json is unchanged/);
+      assert.doesNotMatch(lines.join("\n"), new RegExp(KEY));
+    });
+
+    it("does not need a real key, and finalize points at the file that sets one", async () => {
+      await logIn();
+      writeMcp({ TESTCHIMP_API_KEY: "${TESTCHIMP_API_KEY}", TESTCHIMP_PROJECT_ID: "p-2", TESTCHIMP_BACKEND_URL: fake.url });
+
+      await runMigrate(ctx());
+      assert.equal(await runMigrate(ctx({ finalize: true })), true);
+
+      assert.match(lines.join("\n"), /\.testchimp\/mcp\.json still sets TESTCHIMP_API_KEY/);
+      assert.doesNotMatch(lines.join("\n"), /creds\.json/);
+    });
+
+    it("says what is missing when mcp.json has no project id", async () => {
+      writeMcp({ TESTCHIMP_API_KEY: KEY });
+      await assert.rejects(runMigrate(ctx()), /mcp\.json has no TESTCHIMP_PROJECT_ID/);
+    });
   });
 });

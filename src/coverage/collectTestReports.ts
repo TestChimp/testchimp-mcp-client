@@ -72,6 +72,14 @@ function staleReason(entries: any[], missing: string[]): string {
   return `no fresh report at ${paths}. Enable coverage for this run. A stale file is ignored.`;
 }
 
+/** Some reports were rewritten and some were not: often the stale one belongs to another layer's command. */
+function partialHint(layer: "unit" | "integration", freshCount: number, missing: string[]): string {
+  if (!freshCount) return "";
+  const total = freshCount + missing.length;
+  return ` ${freshCount} of ${total} reports ${freshCount === 1 ? "was" : "were"} fresh, and the component needs all of them. ` +
+    `If the ${layer} command does not write the stale one, remove "${layer}" from the layers of ${missing.join(", ")} in .testchimp/coverage.json.`;
+}
+
 /** Unique suffix match. An ambiguous suffix is unresolved, as the plan requires. */
 export function makeUniquePathResolver(
   lib: any,
@@ -226,7 +234,7 @@ export async function collectTestReports(
       // A component uploads only when every configured report for this layer is fresh.
       // A glob ignores stale matches and needs at least one fresh match, which freshReportFiles already does.
       if (missing.length) {
-        await close("CODE_COLLECTOR_NOT_COLLECTED", 0, staleReason(reports, missing), sha);
+        await close("CODE_COLLECTOR_NOT_COLLECTED", 0, staleReason(reports, missing) + partialHint(opts.layer, fresh.length, missing), sha);
         continue;
       }
       const jvm = (comp.language === "java" || comp.language === "kotlin" || reports.some((r: any) => r.format === "jacoco-exec"))

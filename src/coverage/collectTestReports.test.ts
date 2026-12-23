@@ -111,6 +111,8 @@ describe("collectTestReports", () => {
     );
     assert.equal(results[0].status, "CODE_COLLECTOR_NOT_COLLECTED");
     assert.match(results[0].reason ?? "", /b\.exec/);
+    assert.match(results[0].reason ?? "", /1 of 2 reports was fresh/);
+    assert.match(results[0].reason ?? "", /remove "unit" from the layers of b\.exec in \.testchimp\/coverage\.json/);
     assert.equal(posts.some((p) => p.path === "/api/ingest_code_function_evidence"), false);
   });
 });

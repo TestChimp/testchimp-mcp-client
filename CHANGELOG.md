@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `testchimp migrate` also migrates repos set up with `.testchimp/mcp.json`.
+- `coverage run-batch`: when only some of a component's reports are fresh, the reason says which layer setting to change.
+
 ## 2.8.1
 
 ### Added
