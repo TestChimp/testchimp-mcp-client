@@ -95,6 +95,8 @@ The CLI picks a credential in this order: an exported `TESTCHIMP_API_KEY` or `TE
 
 `creds.json` is deprecated. Existing files keep working, but new repositories should not create one.
 
+To move an existing repo: run `testchimp login`, then `testchimp migrate`, and commit `.testchimp/project.json` with `.gitignore`. It leaves `creds.json` in place for teammates who have not upgraded. Once everyone has, `testchimp migrate --finalize --yes` removes the key from your local `creds.json`. CI keeps using `TESTCHIMP_API_KEY`.
+
 ## Authentication and environment
 
 | Variable | Purpose |

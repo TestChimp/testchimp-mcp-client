@@ -215,6 +215,7 @@ export function buildCliProgram(): Command {
     }
     if (envBot) return;
     const { activateCredentials } = await import("../auth/activate.js");
+    if (name === "migrate") return; // picks its own credential
     if (name !== "mcp") {
       await activateCredentials(process.env, process.cwd(), stderrProgress);
       return;
@@ -268,6 +269,30 @@ export function buildCliProgram(): Command {
     .action(async (opts) => {
       const { runWhoami } = await import("../auth/commands.js");
       if (!runWhoami(authContext(opts.backend))) process.exitCode = 1;
+    });
+
+  program
+    .command("migrate")
+    .description("Move this repo from the key in .testchimp/creds.json to project.json and your login")
+    .option("--finalize", "Remove the local project key, once your whole team has upgraded")
+    .option("--yes", "Confirm --finalize")
+    .action(async (opts) => {
+      const { runMigrate } = await import("../auth/migrate.js");
+      const done = await runMigrate({
+        ...authContext(),
+        finalize: Boolean(opts.finalize),
+        yes: Boolean(opts.yes),
+        verify: async (root) => {
+          // Prove the login itself works: an exported key or token must not stand in for it.
+          delete process.env.TESTCHIMP_API_KEY;
+          delete process.env.TESTCHIMP_OAUTH_TOKEN;
+          const { activateCredentials } = await import("../auth/activate.js");
+          await activateCredentials(process.env, root, stderrProgress, { credsFallback: false });
+          const { postMcp } = await import("../core/client.js");
+          await postMcp("/api/mcp/get_eaas_config", {});
+        },
+      });
+      if (!done) process.exitCode = 1;
     });
 
   program
