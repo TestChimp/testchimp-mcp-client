@@ -16,7 +16,7 @@ export interface CreateMcpServerOptions {
   /**
    * Remote MCP: every tool also takes `projectId`, `projectApiKey` and `botId`. Hosts share one connector
    * (one OAuth token, the user's) across all of a user's repos and QA bots, so a repo names its project with
-   * `projectId` (from its .testchimp/creds.json) and each bot with its own key.
+   * `projectId` (from its .testchimp/project.json) and each bot with its own key.
    */
   bindingArgs?: boolean;
 }
@@ -24,7 +24,7 @@ export interface CreateMcpServerOptions {
 /**
  * Tools that write the caller's laptop. Hosted mcp.testchimp.io cannot do that, so they are omitted
  * from HTTP tools/list (annotation tests still require a TOOL_DEFINITIONS entry). Hosted / plugin
- * agents should call get-project-credentials and write `.testchimp/creds.json` with a file-write tool.
+ * agents should write `.testchimp/project.json` with a file-write tool.
  */
 export const HOSTED_OMITTED_TOOLS: ReadonlySet<string> = new Set(["save-workspace-creds"]);
 
@@ -36,8 +36,8 @@ export const BINDING_ARGS = {
     .max(64)
     .optional()
     .describe(
-      "The TestChimp project this repo belongs to: projectId from the repo's .testchimp/creds.json. Pass it on " +
-        "every call when working in a repo. Not a secret."
+      "The TestChimp project this repo belongs to: projectId from the repo's .testchimp/project.json (older " +
+        "repos: creds.json). Pass it on every call when working in a repo. Not a secret."
     ),
   projectApiKey: z
     .string()
@@ -87,8 +87,8 @@ export const HOSTED_SERVER_INSTRUCTIONS =
   "confirm a project name with them and use create-project; never create a project they did not ask for. " +
   "If the testchimp skill is not among your available skills, tell the user TestChimp needs it: in a coding " +
   "agent, offer to run `npx skills add testchimphq/testchimp-skills -g -y` and run it once they agree; in a " +
-  "chat app, ask them to run it for their coding agent. In a repo with no .testchimp/creds.json, then run " +
-  "/testchimp connect-project.";
+  "chat app, ask them to run it for their coding agent. In a repo with neither " +
+  ".testchimp/project.json nor the older .testchimp/creds.json, then run /testchimp connect-project.";
 
 /** McpServer with every TestChimp tool registered (shared by stdio and HTTP transports). */
 export function createMcpServer(options: CreateMcpServerOptions = {}): McpServer {
@@ -129,7 +129,7 @@ export function createMcpServer(options: CreateMcpServerOptions = {}): McpServer
         }
         const { toolArgs, projectApiKey, projectId, botId } = splitBindingArgs(raw);
         if (projectId !== undefined && !isValidProjectId(projectId)) {
-          throw new Error("Invalid projectId argument: use the projectId from the repo's .testchimp/creds.json");
+          throw new Error("Invalid projectId argument: use the projectId from the repo's .testchimp/project.json");
         }
         const json = await runWithRequestAuth(
           { ...auth, projectApiKey, projectId: projectId ?? auth.projectId, botId: botId ?? auth.botId },
