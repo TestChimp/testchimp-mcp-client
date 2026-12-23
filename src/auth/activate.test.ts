@@ -5,9 +5,8 @@ import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { buildRequestHeaders, postIngress, requireApiKey } from "../core/client.js";
 import { activateCredentials, resetActiveLoginForTests } from "./activate.js";
-import { startFakeAuthServer } from "./fakeAuthServer.js";
-import { writeProjectFile } from "./projectFile.js";
-import { login, LoginRequiredError } from "./session.js";
+import { startFakeAuthServer } from "@testchimp/auth/testing";
+import { writeProjectFile, login, LoginRequiredError } from "@testchimp/auth";
 
 const VARS = ["TESTCHIMP_HOME", "TESTCHIMP_TOKEN_STORE", "TESTCHIMP_API_KEY", "TESTCHIMP_OAUTH_TOKEN", "TESTCHIMP_PROJECT_ID", "TESTCHIMP_BACKEND_URL", "TESTCHIMP_INGRESS_URL", "TESTCHIMP_USER_ID", "TESTCHIMP_BOT_ID"];
 

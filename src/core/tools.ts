@@ -1,6 +1,6 @@
 import { type z, type ZodTypeAny } from "zod";
 import { normalizeScope } from "./normalize.js";
-import { ingressUrlForBackend } from "../agentwatch/connect.js";
+import { ingressUrlForBackend } from "@testchimp/auth";
 import {
   currentRequestAuth,
   getBackendUrl,

@@ -8,8 +8,7 @@ import { dirname, join, resolve } from "node:path";
 import { DEFAULT_BACKEND } from "../core/client.js";
 import { ensureGitignoreHasTestchimp, workspaceCredsJsonPath } from "../workspace/workspaceCredsFile.js";
 import type { AuthCommandContext } from "./commands.js";
-import { findProjectFile, projectFilePath, writeProjectFile } from "./projectFile.js";
-import { loginFor } from "./session.js";
+import { findProjectFile, projectFilePath, writeProjectFile, loginFor } from "@testchimp/auth";
 
 /** First versions that sign in with a login instead of a project key. */
 const RUNNERS: ReadonlyArray<[string, string]> = [

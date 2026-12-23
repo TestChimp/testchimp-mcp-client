@@ -1,6 +1,6 @@
 /** The stored login this process is using, if any: keeps its token fresh and confines it to approved hosts. */
 
-import { getAccessToken, isAllowedTarget, loginFor, LoginRequiredError, type SessionDeps } from "./session.js";
+import { getAccessToken, isAllowedTarget, loginFor, LoginRequiredError, type SessionDeps } from "@testchimp/auth";
 
 let active: { backendUrl: string; deps: SessionDeps } | null = null;
 

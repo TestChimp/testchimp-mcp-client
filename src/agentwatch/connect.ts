@@ -6,26 +6,22 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { openInBrowser } from "../auth/openBrowser.js";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import {
+  discover,
+  ingressUrlForBackend,
+  listenForCallback,
+  openInBrowser,
+  readJson,
+  registerClient,
+  withTimeout,
+} from "@testchimp/auth";
 import { saveProjectCredentials } from "./credentialsFile.js";
 import type { RegistryEnv } from "../workspace/projectsRegistry.js";
 
-export { openInBrowser };
+export { discover, ingressUrlForBackend, openInBrowser };
 
 export const AGENTWATCH_OAUTH_SCOPE = "testchimp agentwatch";
 const DEFAULT_TIMEOUT_MS = 5 * 60_000;
-
-export type AuthServerMetadata = {
-  issuer?: string;
-  authorizationEndpoint: string;
-  tokenEndpoint: string;
-  registrationEndpoint: string;
-  revocationEndpoint?: string;
-  /** Pre-registered first-party CLI client, when the deployment has one. */
-  cliClientId?: string;
-};
 
 export type ConnectOptions = {
   backendUrl: string;
@@ -50,16 +46,6 @@ export type ConnectResult = {
   credentialsPath: string;
 };
 
-/**
- * Ingress for a TestChimp SaaS backend (`featureservice[-env].testchimp.io` → `ingress[-env].testchimp.io`),
- * so stored credentials never mix deployments. Undefined for other hosts.
- */
-export function ingressUrlForBackend(backendUrl: string): string | undefined {
-  const url = new URL(backendUrl);
-  const m = /^featureservice(-[a-z0-9-]+)?\.testchimp\.io$/i.exec(url.hostname);
-  return m ? `https://ingress${m[1] ?? ""}.testchimp.io` : undefined;
-}
-
 function base64url(buf: Buffer): string {
   return buf.toString("base64url");
 }
@@ -67,136 +53,6 @@ function base64url(buf: Buffer): string {
 function stringField(obj: Record<string, unknown>, key: string): string | undefined {
   const v = obj[key];
   return typeof v === "string" && v.trim() ? v.trim() : undefined;
-}
-
-export async function readJson(res: Response, what: string): Promise<Record<string, unknown>> {
-  const text = await res.text();
-  let body: Record<string, unknown> = {};
-  try {
-    body = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  } catch {
-    /* non-JSON error body */
-  }
-  if (!res.ok) {
-    const detail =
-      stringField(body, "error_description") ??
-      stringField((body.responseHeader as Record<string, unknown>) ?? {}, "errorMessage") ??
-      text.slice(0, 200);
-    throw new Error(`${what} failed (${res.status})${detail ? `: ${detail}` : ""}`);
-  }
-  return body;
-}
-
-export async function discover(backendUrl: string): Promise<AuthServerMetadata> {
-  const res = await fetch(`${backendUrl}/.well-known/oauth-authorization-server`);
-  if (res.status === 404) {
-    throw new Error(`OAuth is not enabled on ${backendUrl}; bot connect needs a deployment with the TestChimp OAuth server`);
-  }
-  // RFC 8414 metadata field names.
-  const m = await readJson(res, "OAuth discovery");
-  const authorizationEndpoint = stringField(m, "authorization_endpoint");
-  const tokenEndpoint = stringField(m, "token_endpoint");
-  const registrationEndpoint = stringField(m, "registration_endpoint");
-  if (!authorizationEndpoint || !tokenEndpoint || !registrationEndpoint) {
-    throw new Error("OAuth discovery returned incomplete metadata");
-  }
-  return {
-    cliClientId: stringField(m, "testchimp_cli_client_id"),
-    issuer: stringField(m, "issuer"),
-    authorizationEndpoint,
-    tokenEndpoint,
-    registrationEndpoint,
-    revocationEndpoint: stringField(m, "revocation_endpoint"),
-  };
-}
-
-export async function registerClient(meta: AuthServerMetadata, redirectUri: string): Promise<string> {
-  // RFC 7591 client metadata field names.
-  const res = await fetch(meta.registrationEndpoint, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      client_name: "TestChimp CLI (AgentWatch)",
-      redirect_uris: [redirectUri],
-      token_endpoint_auth_method: "none",
-      grant_types: ["authorization_code", "refresh_token"],
-      response_types: ["code"],
-    }),
-  });
-  const clientId = stringField(await readJson(res, "OAuth client registration"), "client_id");
-  if (!clientId) throw new Error("OAuth client registration returned no client_id");
-  return clientId;
-}
-
-type Callback = { code: string };
-
-export function listenForCallback(
-  port: number,
-  state: string,
-  issuer: string | undefined,
-): Promise<{ server: Server; redirectUri: string; callback: Promise<Callback> }> {
-  return new Promise((resolveListen, rejectListen) => {
-    let settle: { resolve: (c: Callback) => void; reject: (e: Error) => void } | null = null;
-    const callback = new Promise<Callback>((resolve, reject) => {
-      settle = { resolve, reject };
-    });
-    // The browser can answer before the caller starts awaiting (e.g. while openUrl is still running).
-    callback.catch(() => undefined);
-    const server = createServer((req, res) => {
-      const url = new URL(req.url ?? "/", "http://127.0.0.1");
-      if (url.pathname !== "/callback") {
-        res.writeHead(404).end();
-        return;
-      }
-      const page = (title: string, body: string) => {
-        res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-        res.end(`<!doctype html><title>${title}</title><body style="font-family:sans-serif;padding:2rem"><h2>${title}</h2><p>${body}</p></body>`);
-      };
-      const error = url.searchParams.get("error");
-      if (url.searchParams.get("state") !== state) {
-        page("TestChimp connection failed", "The response did not match this login attempt. Run testchimp bot connect again.");
-        settle?.reject(new Error("OAuth state mismatch"));
-        return;
-      }
-      const iss = url.searchParams.get("iss");
-      if (issuer && iss && iss !== issuer) {
-        page("TestChimp connection failed", "Unexpected authorization server.");
-        settle?.reject(new Error(`OAuth issuer mismatch: ${iss}`));
-        return;
-      }
-      if (error) {
-        const denied = error === "access_denied";
-        page(
-          denied ? "Connection denied" : "TestChimp connection failed",
-          denied ? "You can close this tab." : "You can close this tab and check the terminal.",
-        );
-        settle?.reject(new Error(denied ? "The user denied access" : `OAuth error: ${error} ${url.searchParams.get("error_description") ?? ""}`.trim()));
-        return;
-      }
-      const code = url.searchParams.get("code");
-      if (!code) {
-        page("TestChimp connection failed", "No authorization code was returned.");
-        settle?.reject(new Error("OAuth callback carried no code"));
-        return;
-      }
-      page("Connected to TestChimp", "AgentWatch credentials are being saved. You can close this tab.");
-      settle?.resolve({ code });
-    });
-    server.once("error", rejectListen);
-    server.listen(port, "127.0.0.1", () => {
-      server.off("error", rejectListen);
-      const actual = (server.address() as AddressInfo).port;
-      resolveListen({ server, redirectUri: `http://127.0.0.1:${actual}/callback`, callback });
-    });
-  });
-}
-
-export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`Timed out after ${Math.round(ms / 1000)}s waiting for browser approval`)), ms);
-  });
-  return Promise.race([p, timeout]).finally(() => clearTimeout(timer));
 }
 
 export async function connectAgentWatch(opts: ConnectOptions): Promise<ConnectResult> {
@@ -207,9 +63,14 @@ export async function connectAgentWatch(opts: ConnectOptions): Promise<ConnectRe
   const verifier = base64url(randomBytes(32));
   const challenge = base64url(createHash("sha256").update(verifier).digest());
 
-  const { server, redirectUri, callback } = await listenForCallback(opts.port ?? 0, state, meta.issuer);
+  const { server, redirectUri, callback } = await listenForCallback(
+    opts.port ?? 0,
+    state,
+    meta.issuer,
+    "AgentWatch credentials are being saved. You can close this tab.",
+  );
   try {
-    const clientId = await registerClient(meta, redirectUri);
+    const clientId = await registerClient(meta, redirectUri, "TestChimp CLI (AgentWatch)");
     const authorize = new URL(meta.authorizationEndpoint);
     authorize.search = new URLSearchParams({
       response_type: "code",

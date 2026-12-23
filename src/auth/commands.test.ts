@@ -4,9 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { runLogin, runLogout, runWhoami } from "./commands.js";
-import { startFakeAuthServer } from "./fakeAuthServer.js";
-import { writeProjectFile } from "./projectFile.js";
-import { loginFor } from "./session.js";
+import { startFakeAuthServer } from "@testchimp/auth/testing";
+import { writeProjectFile, loginFor } from "@testchimp/auth";
 
 describe("login, whoami, logout", () => {
   let fake: Awaited<ReturnType<typeof startFakeAuthServer>>;

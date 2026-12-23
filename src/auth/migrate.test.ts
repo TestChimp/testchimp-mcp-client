@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, it } from "node:test";
 import { runLogin } from "./commands.js";
-import { startFakeAuthServer } from "./fakeAuthServer.js";
+import { startFakeAuthServer } from "@testchimp/auth/testing";
 import { runMigrate } from "./migrate.js";
 
 const KEY = "key-that-must-not-leak";

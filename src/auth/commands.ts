@@ -1,8 +1,7 @@
 /** `testchimp login`, `logout` and `whoami`. None of them prints a token. */
 
 import { DEFAULT_BACKEND } from "../core/client.js";
-import { findProjectFile } from "./projectFile.js";
-import { login, loginFor, logout, type SessionDeps } from "./session.js";
+import { findProjectFile, login, loginFor, logout, type SessionDeps } from "@testchimp/auth";
 
 export type AuthCommandContext = {
   cwd: string;

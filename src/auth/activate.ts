@@ -3,12 +3,10 @@
  * `.testchimp/project.json`; the deprecated key in `.testchimp/creds.json` (or mcp.json).
  */
 
-import { ingressUrlForBackend } from "../agentwatch/connect.js";
+import { ingressUrlForBackend, findProjectFile, getAccessToken, isAllowedTarget, loginFor, type SessionDeps } from "@testchimp/auth";
 import { DEFAULT_BACKEND } from "../core/client.js";
 import { applyWorkspaceCredsFallback } from "../workspace/workspaceCredsFile.js";
 import { setActiveLogin } from "./activeLogin.js";
-import { findProjectFile } from "./projectFile.js";
-import { getAccessToken, isAllowedTarget, loginFor, type SessionDeps } from "./session.js";
 
 export { resetActiveLoginForTests } from "./activeLogin.js";
 
