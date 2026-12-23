@@ -271,6 +271,18 @@ export function buildCliProgram(): Command {
     });
 
   program
+    .command("upload-perf")
+    .description("Upload a k6 run saved for your testchimp login (used by k6/scripts)")
+    .argument("[dir]", "Folder holding report.json and timeseries.json")
+    .option("--complete-batch <id>", "Also finish this perf batch")
+    .action(async (dir, opts) => {
+      const { uploadPerf } = await import("../perf/uploadPerf.js");
+      const { postIngress } = await import("../core/client.js");
+      await uploadPerf({ dir, completeBatch: opts.completeBatch, post: postIngress });
+      stderrProgress("Perf results uploaded.");
+    });
+
+  program
     .command("allow-required-tools")
     .description("Allow your coding agent to run the TestChimp tools QA needs without asking for each one")
     .requiredOption("--host <host>", "claude-code, codex or cursor")
