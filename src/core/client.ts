@@ -1,5 +1,6 @@
 /** HTTP client for TestChimp MCP proxy APIs. */
 
+import { hasActiveLogin, refreshActiveLogin } from "../auth/activeLogin.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 export const DEFAULT_BACKEND = "https://featureservice.testchimp.io";
@@ -101,7 +102,7 @@ export function requireApiKey(): string {
   const k = process.env.TESTCHIMP_API_KEY?.trim();
   if (!k) {
     throw new Error(
-      "TESTCHIMP_API_KEY is required. Set it in your project MCP config env (e.g. Cursor .cursor/mcp.json), then export it in the shell for CLI, or rely on the IDE for MCP. Remote MCP (OAuth) users: call get-project-credentials and write <repo>/.testchimp/creds.json (mode 0600) with a file-write tool — never put the key in a shell command. Local stdio MCP: save-workspace-creds."
+      "TESTCHIMP_API_KEY is required, or run `testchimp login` in a repository that has .testchimp/project.json. Keys are for CI and cloud agents: set TESTCHIMP_API_KEY in that environment. Local stdio MCP may also set it in the project MCP config env."
     );
   }
   return k;
@@ -198,6 +199,9 @@ export function buildRequestHeaders(opts: { includeUserId?: boolean } = {}): Rec
   } else {
     if (apiKey) headers["TestChimp-Api-Key"] = apiKey;
     headers.Authorization = `Bearer ${bearer}`;
+    // A stored login names only the user; the project comes from .testchimp/project.json.
+    const projectId = process.env.TESTCHIMP_PROJECT_ID?.trim();
+    if (!apiKey && hasActiveLogin() && projectId && isValidProjectId(projectId)) headers["TestChimp-Project-Id"] = projectId;
   }
   const botId = requestAuth?.botId && isValidBotId(requestAuth.botId) ? requestAuth.botId : envBotId();
   if (botId) headers["bot-id"] = botId;
@@ -222,6 +226,7 @@ async function postJson(
   redirectHint: string,
   opts: { includeUserId?: boolean } = {}
 ): Promise<string> {
+  if (!requestAuthStorage.getStore()) await refreshActiveLogin(url);
   const res = await fetch(url, {
     method: "POST",
     redirect: "manual",

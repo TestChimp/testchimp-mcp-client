@@ -197,6 +197,8 @@ export function buildCliProgram(): Command {
     if (name === "allow-required-tools") return;
     // CI job: only the CI integration key from TESTCHIMP_API_KEY, never a bot binding or workspace creds.
     if (name === "git-sync" || name === "git-history") return;
+    // These manage the stored login itself.
+    if (name === "login" || name === "logout" || name === "whoami") return;
     const { applyBotBinding, readBotBinding } = await import("../bots/bindingFile.js");
     const explicit = program.opts().bot as string | undefined;
     if (explicit) {
@@ -211,12 +213,62 @@ export function buildCliProgram(): Command {
         /* invalid id: the request goes out without a key and reports the auth error */
       }
     }
-    // The MCP server takes credentials from its host config (stdio) or each request (--http), never the cwd.
-    if (name === "mcp" || envBot) return;
-    const { applyWorkspaceCredsFallback } = await import("../workspace/workspaceCredsFile.js");
-    const used = applyWorkspaceCredsFallback(process.env, process.cwd(), stderrProgress);
-    if (used) stderrProgress(`Using the project API key from ${used} (TESTCHIMP_API_KEY not set)`);
+    if (envBot) return;
+    const { activateCredentials } = await import("../auth/activate.js");
+    if (name !== "mcp") {
+      await activateCredentials(process.env, process.cwd(), stderrProgress);
+      return;
+    }
+    // The stdio MCP server may use the stored login, never a key file found under the cwd. --http takes each request's.
+    if (actionCommand.opts().http !== undefined) return;
+    try {
+      await activateCredentials(process.env, process.cwd(), stderrProgress, { credsFallback: false });
+    } catch (error) {
+      stderrProgress(error instanceof Error ? error.message : String(error));
+    }
   });
+
+  const authContext = (backend?: string) => ({
+    cwd: process.cwd(),
+    env: process.env,
+    log: stderrProgress,
+    ...(backend ? { backend } : {}),
+  });
+
+  program
+    .command("login")
+    .description("Log in to TestChimp in your browser (the project comes from .testchimp/project.json)")
+    .option("--backend <url>", "TestChimp server (default: project.json, else https://featureservice.testchimp.io)")
+    .option("--ingress-url <url>", "Ingress server of a self-managed deployment")
+    .option("--port <n>", "Loopback port for the sign-in redirect (for ssh -L)", (v) => parseInt(v, 10))
+    .option("--no-browser", "Only print the sign-in URL")
+    .action(async (opts) => {
+      const { runLogin } = await import("../auth/commands.js");
+      await runLogin({
+        ...authContext(opts.backend),
+        ingressUrl: opts.ingressUrl,
+        port: opts.port,
+        noBrowser: opts.browser === false,
+      });
+    });
+
+  program
+    .command("logout")
+    .description("Log out: revokes this machine's login")
+    .option("--backend <url>", "TestChimp server")
+    .action(async (opts) => {
+      const { runLogout } = await import("../auth/commands.js");
+      await runLogout(authContext(opts.backend));
+    });
+
+  program
+    .command("whoami")
+    .description("Show the login and project this folder uses")
+    .option("--backend <url>", "TestChimp server")
+    .action(async (opts) => {
+      const { runWhoami } = await import("../auth/commands.js");
+      if (!runWhoami(authContext(opts.backend))) process.exitCode = 1;
+    });
 
   program
     .command("allow-required-tools")

@@ -75,6 +75,26 @@ testchimp manage-test-run --release 1.2.0 --title "Sprint 12"
 - **Flags:** default for each subcommand; **`--json-input '<json>'`** or **`--json-input @file.json`** merges over flags (JSON wins on conflicts). Use JSON for nested bodies (e.g. TrueCoverage scopes).
 - **Release labels:** use **`--release <label>`** (alias **`--release-version`**) on `get-release`, `upsert-release`, `manage-test-run`, and other release-filter commands. **`--version` / `-V`** print the CLI version only.
 
+## Logging in (recommended)
+
+```bash
+testchimp login     # sign in through your browser, once per machine
+testchimp whoami    # which server, login and project this folder uses
+testchimp logout    # revoke this machine's login
+```
+
+A repository names its project in `.testchimp/project.json`, which holds no secret and is committed:
+
+```json
+{ "schemaVersion": 1, "projectId": "<project id>" }
+```
+
+Add `backendUrl` / `ingressUrl` only for a self-managed or staging deployment. A login is approved for one server and its ingress (`--ingress-url` for a self-managed one); a repository cannot redirect your token elsewhere. The refresh token is kept in the OS credential store (macOS Keychain, Windows Credential Manager, Linux Secret Service), or in `~/.testchimp/auth.json` when none is available (`TESTCHIMP_TOKEN_STORE=file` forces the file). Over SSH, use `testchimp login --no-browser --port 8976` with `ssh -L 8976:127.0.0.1:8976`.
+
+The CLI picks a credential in this order: an exported `TESTCHIMP_API_KEY` or `TESTCHIMP_OAUTH_TOKEN` (CI and cloud agents use `TESTCHIMP_API_KEY`); your login for the project in `project.json`; then, deprecated, the key in `.testchimp/creds.json` or `.testchimp/mcp.json`. The stdio MCP server uses the first two only.
+
+`creds.json` is deprecated. Existing files keep working, but new repositories should not create one.
+
 ## Authentication and environment
 
 | Variable | Purpose |

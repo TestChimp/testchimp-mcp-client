@@ -6,21 +6,25 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
+import { openInBrowser } from "../auth/openBrowser.js";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { saveProjectCredentials } from "./credentialsFile.js";
 import type { RegistryEnv } from "../workspace/projectsRegistry.js";
 
+export { openInBrowser };
+
 export const AGENTWATCH_OAUTH_SCOPE = "testchimp agentwatch";
 const DEFAULT_TIMEOUT_MS = 5 * 60_000;
 
-type AuthServerMetadata = {
+export type AuthServerMetadata = {
   issuer?: string;
   authorizationEndpoint: string;
   tokenEndpoint: string;
   registrationEndpoint: string;
   revocationEndpoint?: string;
+  /** Pre-registered first-party CLI client, when the deployment has one. */
+  cliClientId?: string;
 };
 
 export type ConnectOptions = {
@@ -65,7 +69,7 @@ function stringField(obj: Record<string, unknown>, key: string): string | undefi
   return typeof v === "string" && v.trim() ? v.trim() : undefined;
 }
 
-async function readJson(res: Response, what: string): Promise<Record<string, unknown>> {
+export async function readJson(res: Response, what: string): Promise<Record<string, unknown>> {
   const text = await res.text();
   let body: Record<string, unknown> = {};
   try {
@@ -83,7 +87,7 @@ async function readJson(res: Response, what: string): Promise<Record<string, unk
   return body;
 }
 
-async function discover(backendUrl: string): Promise<AuthServerMetadata> {
+export async function discover(backendUrl: string): Promise<AuthServerMetadata> {
   const res = await fetch(`${backendUrl}/.well-known/oauth-authorization-server`);
   if (res.status === 404) {
     throw new Error(`OAuth is not enabled on ${backendUrl}; bot connect needs a deployment with the TestChimp OAuth server`);
@@ -97,6 +101,7 @@ async function discover(backendUrl: string): Promise<AuthServerMetadata> {
     throw new Error("OAuth discovery returned incomplete metadata");
   }
   return {
+    cliClientId: stringField(m, "testchimp_cli_client_id"),
     issuer: stringField(m, "issuer"),
     authorizationEndpoint,
     tokenEndpoint,
@@ -105,7 +110,7 @@ async function discover(backendUrl: string): Promise<AuthServerMetadata> {
   };
 }
 
-async function registerClient(meta: AuthServerMetadata, redirectUri: string): Promise<string> {
+export async function registerClient(meta: AuthServerMetadata, redirectUri: string): Promise<string> {
   // RFC 7591 client metadata field names.
   const res = await fetch(meta.registrationEndpoint, {
     method: "POST",
@@ -125,7 +130,7 @@ async function registerClient(meta: AuthServerMetadata, redirectUri: string): Pr
 
 type Callback = { code: string };
 
-function listenForCallback(
+export function listenForCallback(
   port: number,
   state: string,
   issuer: string | undefined,
@@ -186,24 +191,7 @@ function listenForCallback(
   });
 }
 
-/** Best-effort system browser launch; the URL is always printed too. */
-export function openInBrowser(url: string): void {
-  const [cmd, args] =
-    process.platform === "darwin"
-      ? ["open", [url]]
-      : process.platform === "win32"
-        ? ["cmd", ["/c", "start", "", url]]
-        : ["xdg-open", [url]];
-  try {
-    const child = spawn(cmd, args as string[], { stdio: "ignore", detached: true });
-    child.on("error", () => undefined);
-    child.unref();
-  } catch {
-    /* printed URL is the fallback */
-  }
-}
-
-function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+export function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`Timed out after ${Math.round(ms / 1000)}s waiting for browser approval`)), ms);
