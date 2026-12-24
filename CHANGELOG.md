@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.0
+
+### Added
+
+- `get-release-branch` and `update-release-branch`: read or set the branch releases are made from, for projects with git connected. An empty name restores the repository default; updating needs an org admin. Needs a backend with `POST /api/mcp/get_release_branch` and `/update_release_branch`.
+
 ## 2.9.2
 
 ### Fixed
