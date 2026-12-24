@@ -115,4 +115,76 @@ describe("collectTestReports", () => {
     assert.match(results[0].reason ?? "", /remove "unit" from the layers of b\.exec in \.testchimp\/coverage\.json/);
     assert.equal(posts.some((p) => p.path === "/api/ingest_code_function_evidence"), false);
   });
+
+  function movedHeadDeps(root: string, diff: (from: string, to: string) => Promise<any[]>) {
+    const posts: { path: string; body: any }[] = [];
+    const inventoried: string[][] = [];
+    const deps = {
+      lib: {
+        SCANNER_VERSION: "t",
+        GitRepo: {
+          open: async () => ({
+            root,
+            resolveCommit: async () => "end456",
+            isDirty: async () => false,
+            lsTree: async () => new Map([["src/A.ts", "a"], ["src/B.ts", "b"]]),
+            diff,
+          }),
+        },
+        loadCodeCoverageConfig: () => ({
+          components: [{
+            name: "web",
+            language: "typescript",
+            sourceRoots: ["src"],
+            testReports: [{ layers: ["unit"], format: "lcov", path: "lcov.info" }],
+          }],
+        }),
+        makeScope: () => () => ({ component: { name: "web" } }),
+        freshReportFiles: () => ["/tmp/lcov.info"],
+        readTestReport: async () => ({ coverage: new Map([["src/A.ts", {}], ["src/B.ts", {}]]) }),
+        mergeCoverage: (_a: Map<string, unknown>, b: Map<string, unknown>) => b,
+        inventoryAtCommit: async (_repo: unknown, _sha: string, o: { paths: string[] }) => {
+          inventoried.push(o.paths);
+          return new Map(o.paths.map((p) => [p, { path: p, units: [] }]));
+        },
+        buildEvidence: (files: Iterable<{ path: string }>) => ({
+          units: [...files].map((f) => ({
+            functionId: f.path, bodyHash: "h", componentName: "web", executableRelLines: [1], coveredRelLines: [1],
+          })),
+        }),
+        mergeEvidence: (rows: unknown[]) => rows,
+        FileInventoryCache: class {},
+      },
+      post: async (p: string, body: any) => {
+        posts.push({ path: p, body });
+        return {};
+      },
+      log: () => {},
+      cwd: root,
+    };
+    return { deps, posts, inventoried };
+  }
+
+  it("uploads unchanged files when HEAD moved during the run and skips the changed ones", async () => {
+    const { deps, posts, inventoried } = movedHeadDeps(tmpRepo(), async (from, to) => {
+      assert.deepEqual([from, to], ["start123", "end456"]);
+      return [{ status: "M", oldPath: "src/B.ts", newPath: "src/B.ts" }];
+    });
+    const results = await collectTestReports({ batchId: "b2", layer: "unit", startedAt: 1, headSha: "start123" }, deps);
+    assert.equal(results[0].status, "CODE_COLLECTOR_OK");
+    assert.equal(results[0].functions, 1);
+    assert.match(results[0].reason ?? "", /1 changed file skipped/);
+    assert.deepEqual(inventoried, [["src/A.ts"]]);
+    const evidence = posts.find((p) => p.path === "/api/ingest_code_function_evidence");
+    assert.deepEqual(evidence?.body.evidence.map((e: any) => [e.functionId, e.buildSha]), [["src/A.ts", "end456"]]);
+  });
+
+  it("stays unresolved when HEAD moved and the start commit cannot be diffed", async () => {
+    const { deps, posts } = movedHeadDeps(tmpRepo(), async () => {
+      throw new Error("bad object start123");
+    });
+    const results = await collectTestReports({ batchId: "b3", layer: "unit", startedAt: 1, headSha: "start123" }, deps);
+    assert.equal(results[0].status, "CODE_COLLECTOR_UNRESOLVED");
+    assert.equal(posts.some((p) => p.path === "/api/ingest_code_function_evidence"), false);
+  });
 });

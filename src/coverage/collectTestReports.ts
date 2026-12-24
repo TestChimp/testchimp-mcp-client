@@ -180,6 +180,22 @@ async function readAtCommit(repo: any, sha: string, tree: Map<string, string>, p
   return out;
 }
 
+/** Paths touched between two commits under `roots` (both sides of a rename), or null when the diff cannot be read. */
+async function changedBetween(repo: any, fromSha: string, toSha: string, roots: string[]): Promise<Set<string> | null> {
+  if (typeof repo.diff !== "function") return null;
+  try {
+    const entries: { oldPath: string | null; newPath: string | null }[] = await repo.diff(fromSha, toSha, roots);
+    const out = new Set<string>();
+    for (const e of entries) {
+      if (e.oldPath) out.add(e.oldPath);
+      if (e.newPath) out.add(e.newPath);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 export async function collectTestReports(
   opts: { batchId: string; layer: "unit" | "integration"; configPath?: string; startedAt: number; headSha: string },
   deps: CollectDeps,
@@ -214,9 +230,18 @@ export async function collectTestReports(
     };
     try {
       const sha: string | null = await repo.resolveCommit("HEAD");
-      if (!sha || sha !== opts.headSha) {
-        await close("CODE_COLLECTOR_UNRESOLVED", 0, "HEAD changed during the test run");
+      if (!sha || !opts.headSha) {
+        await close("CODE_COLLECTOR_UNRESOLVED", 0, "HEAD did not resolve to a commit");
         continue;
+      }
+      // Files changed while HEAD moved may have been compiled at either commit, so their lines cannot be trusted.
+      let moved: Set<string> | null = null;
+      if (sha !== opts.headSha) {
+        moved = await changedBetween(repo, opts.headSha, sha, comp.sourceRoots as string[]);
+        if (!moved) {
+          await close("CODE_COLLECTOR_UNRESOLVED", 0, `HEAD changed during the test run and ${opts.headSha.slice(0, 8)} is no longer readable`);
+          continue;
+        }
       }
       if (await repo.isDirty(comp.sourceRoots.map((r: string) => r || ".").concat([":(exclude).testchimp"]))) {
         await close("CODE_COLLECTOR_DIRTY", 0, "uncommitted changes under its source roots", sha);
@@ -271,7 +296,12 @@ export async function collectTestReports(
         if (typeof lib.mergeFunctionHits === "function") lib.mergeFunctionHits(functionHits, parsed.functionHits ?? new Map());
         else for (const [p, hits] of parsed.functionHits ?? []) functionHits.set(p, [...(functionHits.get(p) ?? []), ...hits]);
       }
-      const paths = [...coverage.keys()].filter((p: string) => scope(p)?.component.name === comp.name);
+      const inComponent = [...coverage.keys()].filter((p: string) => scope(p)?.component.name === comp.name);
+      const paths = moved ? inComponent.filter((p: string) => !moved!.has(p)) : inComponent;
+      const skipped = inComponent.length - paths.length;
+      const movedNote = moved
+        ? `HEAD moved ${opts.headSha.slice(0, 8)}..${sha.slice(0, 8)} during the run; ${skipped} changed file${skipped === 1 ? "" : "s"} skipped`
+        : "";
       const inventory = await lib.inventoryAtCommit(repo, sha, { paths, scope, cache: inventoryCache });
       if (functionHits.size && typeof lib.applyFunctionHits === "function") {
         const units = new Map<string, { startLine: number; endLine: number }[]>();
@@ -284,7 +314,7 @@ export async function collectTestReports(
       const { units } = lib.buildEvidence(inventory.values(), coverage, side);
       const rows = lib.mergeEvidence(units.filter((u: any) => u.componentName === comp.name));
       if (!rows.length) {
-        await close("CODE_COLLECTOR_NOT_COLLECTED", 0, "report mapped no repo functions", sha);
+        await close("CODE_COLLECTOR_NOT_COLLECTED", 0, movedNote || "report mapped no repo functions", sha);
         continue;
       }
       const chunks = chunkRows(rows as any[]);
@@ -305,7 +335,7 @@ export async function collectTestReports(
           })),
         });
       }
-      await close("CODE_COLLECTOR_OK", rows.length, "", sha);
+      await close("CODE_COLLECTOR_OK", rows.length, movedNote, sha);
     } catch (e) {
       await close("CODE_COLLECTOR_NOT_COLLECTED", 0, (e as Error).message);
     }
