@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.1
+
+### Fixed
+
+- `coverage run-batch`: when HEAD moves during the test run, for example when another commit lands on the branch, each component still uploads its report. Files that changed between the two commits under its source roots are left out, and the reason says how many. Before, the whole component was dropped with "HEAD changed during the test run".
+
 ## 2.10.0
 
 ### Added
