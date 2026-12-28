@@ -45,9 +45,27 @@ export function getBackendUrl(): string {
   return raw.replace(/\/+$/, "");
 }
 
+let warnedLoopbackIngress = false;
+
+/** The backend address when it is on this machine: then ingress must not default to the real service. */
+function loopbackBackendUrl(): string | undefined {
+  if (!process.env.TESTCHIMP_BACKEND_URL?.trim()) return undefined;
+  const backend = getBackendUrl();
+  const host = new URL(backend).hostname;
+  return host === "localhost" || host === "[::1]" || /^127(\.\d+){3}$/.test(host) ? backend : undefined;
+}
+
 export function getIngressUrl(): string {
   const raw = process.env.TESTCHIMP_INGRESS_URL?.trim();
-  if (!raw) return DEFAULT_INGRESS;
+  if (!raw) {
+    const loopback = loopbackBackendUrl();
+    if (!loopback) return DEFAULT_INGRESS;
+    if (!warnedLoopbackIngress) {
+      warnedLoopbackIngress = true;
+      console.error(`TESTCHIMP_INGRESS_URL is not set and TESTCHIMP_BACKEND_URL is on this machine: sending ingress calls to ${loopback}.`);
+    }
+    return loopback;
+  }
 
   let parsed: URL;
   try {
@@ -150,6 +168,7 @@ let warnedInvalidBotId = false;
 
 /** Test hook: allow the once-per-process TESTCHIMP_BOT_ID warning to fire again. */
 export function resetClientWarningsForTests(): void {
+  warnedLoopbackIngress = false;
   warnedInvalidBotId = false;
 }
 

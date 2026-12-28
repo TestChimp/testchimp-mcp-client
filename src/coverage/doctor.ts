@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { loadScanner } from "./scanner.js";
+import { coveragePySigterm, type SigtermCheck } from "./pythonSigterm.js";
 import { llvmEnvPairError, requireRustLib, stageRustBinary, stageRustProfiles, rustProfilesToLcov, type RustTools } from "./rust.js";
 
 export interface DoctorComponent {
@@ -67,6 +68,8 @@ export interface DoctorProbes {
   helperStatus?(endpoint: string): Promise<{ ready: boolean; detail: string }>;
   /** Optional (go-cover): true when a `go.mod` is at, under or above one of the component's source roots. */
   goModExists?(repoRoot: string, sourceRoots: string[]): boolean;
+  /** Whether the coverage.py config writes data when the server is stopped with SIGTERM. */
+  coveragePySigterm?(repoRoot: string, sourceRoots: string[]): SigtermCheck;
   /** Optional (go-cover deferred): names of the files in the host cover dir (empty when it is missing). */
   goCoverFiles?(repoRoot: string, coverDir: string): string[];
   /** The process environment the Rust checks read (`LLVM_PROFDATA`, `LLVM_COV`). Defaults to `process.env`. */
@@ -322,6 +325,10 @@ export async function runDoctor(components: DoctorComponent[], repoRoot: string,
           } else {
             const has = await probes.hasCommand("python3", ["-m", "coverage"]);
             add(c.name, "coverage-py", has ? "ok" : "error", has ? "coverage.py found; run `testchimp coverage collect` after the server stops" : "coverage.py not installed for python3: pip install coverage");
+          }
+          const sigterm = probes.coveragePySigterm?.(repoRoot, c.sourceRoots ?? []);
+          if (sigterm && !sigterm.ok) {
+            add(c.name, "coverage-py", "warn", `coverage.py needs "sigterm = true" under [run] (${sigterm.detail}): without it a server stopped with SIGTERM writes no data, or only part of it, and that part is uploaded as complete. Ignore this if your server's rc file sets it elsewhere (--rcfile)`);
           }
           break;
         }
@@ -672,6 +679,7 @@ export function realProbes(cwd: string = process.cwd(), packageName: string = "@
       return { ready: !!st.ready, detail: String(st.detail ?? "") };
     },
     goModExists: (repoRoot, sourceRoots) => goModNear(repoRoot, sourceRoots),
+    coveragePySigterm: (repoRoot, sourceRoots) => coveragePySigterm(repoRoot, sourceRoots),
     goCoverFiles(repoRoot, coverDir) {
       try {
         return fs.readdirSync(path.resolve(repoRoot, coverDir));
