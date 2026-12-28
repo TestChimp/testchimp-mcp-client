@@ -3,11 +3,14 @@
  *
  * Opens a **coverage** batch only (never a test_invocation_batches / execution job), runs the command,
  * then finishes deferred collectors via `coverage collect` and closes the batch.
+ *
+ * E2E live collectors (browser, node-inspector, ...) belong to the Playwright reporter, which records every run in
+ * a batch of that run's own. The CLI never lists them or reports a status for them: its E2E batch holds the
+ * deferred collectors only, and there is none without those. `--release` reaches the reporter's batches through
+ * `TESTCHIMP_RELEASE`.
  */
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import * as fs from "node:fs";
-import * as path from "node:path";
 import { BATCH_CLOSE_PATH, runCollect, type CollectDeps } from "./collect.js";
 import { collectTestReports, testReportCollectorSpecs } from "./collectTestReports.js";
 
@@ -131,13 +134,15 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
       : "No collectors in .testchimp/coverage.json; add collectors before run-batch.");
   }
 
-  const batchId = opts.batchId || `cov-${opts.layer}-${randomUUID()}`;
+  // What this batch lists. E2E: only what the CLI collects itself.
+  const own = reportLayer ? collectors : collectors.filter((c) => isDeferredCollectorSpec(c.componentName, c.collectorType, config));
+  const batchId = own.length ? opts.batchId || `cov-${opts.layer}-${randomUUID()}` : "";
   const shared = opts.shared ?? /^(1|true)$/i.test((env.TESTCHIMP_COVERAGE_SHARED || "").trim());
   const openBody: Record<string, unknown> = {
     batchInvocationId: batchId,
     environment: opts.environment || env.TESTCHIMP_ENV || env.TESTCHIMP_ENVIRONMENT || "",
     branch: opts.branch || "",
-    collectors,
+    collectors: own,
     shared,
     dirtySource: false,
     pluginVersion: "",
@@ -147,31 +152,36 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
   };
   if (opts.release) openBody.release = opts.release;
 
-  log(`Opening coverage batch ${batchId} (layer=${opts.layer}${opts.release ? ` release=${opts.release}` : ""})…`);
-  await deps.post(BATCH_OPEN_PATH, openBody);
-
-  // ExploreChimp reads this marker. Unit and integration batches must not overwrite an E2E run.
-  if (!reportLayer) {
-    const marker = path.join(repo.root, ".testchimp-batch-invocation-id");
-    try {
-      fs.writeFileSync(marker, batchId, "utf8");
-    } catch {
-      /* best effort */
-    }
+  if (own.length) {
+    log(`Opening coverage batch ${batchId} (layer=${opts.layer}${opts.release ? ` release=${opts.release}` : ""})…`);
+    await deps.post(BATCH_OPEN_PATH, openBody);
   }
 
   const startedAt = now();
   const headSha = reportLayer ? await repo.resolveCommit("HEAD") : "";
-  const childEnv = {
+  const childEnv: NodeJS.ProcessEnv = {
     ...env,
     TESTCHIMP_ENABLE_CODE_COVERAGE: "1",
     // Older reporters read only this name.
     TESTCHIMP_CODE_COVERAGE: "1",
-    TESTCHIMP_COVERAGE_BATCH_ID: batchId,
+    ...(batchId ? { TESTCHIMP_COVERAGE_BATCH_ID: batchId } : {}),
   };
+  // The reporter would label test results too, which --release must not do, so it is not passed on.
+  if (!reportLayer && opts.release && collectors.length > own.length && env.TESTCHIMP_RELEASE?.trim() !== opts.release) {
+    log(
+      `--release does not label the coverage the Playwright reporter records. To put these results and their coverage in that release too, set TESTCHIMP_RELEASE=${opts.release}.`,
+    );
+  }
   log(`Running: ${opts.command.join(" ")}`);
   const run = deps.runCommand ?? defaultRunCommand;
   const exitCode = await run(opts.command, childEnv, cwd);
+
+  if (!own.length) {
+    log(
+      `Command finished (exit=${exitCode}). The Playwright reporter records live coverage, in a batch for each run.`,
+    );
+    return { batchId, layer: opts.layer, release: opts.release, exitCode, deferredCollected: 0 };
+  }
 
   const collectDeps: CollectDeps = {
     lib,
@@ -215,14 +225,7 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
           status: "CODE_COLLECTOR_NOT_COLLECTED",
           buildSha: "",
         }))
-    : collectors
-        .filter((c) => !isDeferredCollectorSpec(c.componentName, c.collectorType, config))
-        .map((c) => ({
-          componentName: c.componentName,
-          collectorType: c.collectorType,
-          status: "CODE_COLLECTOR_NOT_COLLECTED",
-          buildSha: "",
-        }));
+    : [];
   if (remaining.length || (!reportLayer && deferredCollected === 0)) {
     try {
       await deps.post(BATCH_CLOSE_PATH, {
@@ -239,7 +242,7 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
   log(
     `Coverage batch ${batchId} finished (exit=${exitCode}, ${okLabel}=${deferredCollected}).` +
       (!reportLayer && deferredCollected === 0
-        ? " If collectors are live-only (jacoco-tcp / node-inspector), prefer an instrumented long-lived SUT or deferred report modes."
+        ? " No deferred collector had data; live coverage is in the Playwright reporter's own batches."
         : ""),
   );
   const collectedNone = reportLayer && deferredCollected === 0;
