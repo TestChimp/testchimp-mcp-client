@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.10.2
+
+### Changed
+
+- `get-requirement-coverage`: the description now says that omitting `scope` covers the whole project, and that `rankedScenarios` leaves out archived and suggested scenarios unless `scenarioLifecycleStatuses` lists them.
+
 ## 2.10.1
 
 ### Fixed

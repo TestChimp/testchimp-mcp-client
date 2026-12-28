@@ -337,11 +337,13 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     kebab: "get-requirement-coverage",
     description:
       "Fetch requirement (scenario) coverage under an optional platform-rooted folder scope (tests/... or plans/...). " +
-      "Use scope.filePaths or scope.folderPath (platform tests/plans roots). Omit branchName for cross-branch coverage " +
+      "Use scope.filePaths or scope.folderPath (platform tests/plans roots); omit scope to cover the whole project. " +
+      "Omit branchName for cross-branch coverage " +
       "(aggregates branch copies; execution jobs deduped by stable hash of tests-root-relative path + test name). " +
       "Pass branchName only when results must be limited to one Git branch. Optional platform (web|ios|android) filters rollup. " +
       "For top-N gap recommendations: set scenarioLifecycleStatuses, considerScenarioPriority / considerSemanticCoverage, and limit; " +
-      "prefer response rankedScenarios (gaps only). Ranked/limit mode includes non-covered plan scenarios even when no SmartTests are linked " +
+      "prefer response rankedScenarios (gaps only; archived and suggested scenarios are left out unless listed in " +
+      "scenarioLifecycleStatuses). Ranked/limit mode includes non-covered plan scenarios even when no SmartTests are linked " +
       "(folderPath plans or plans/stories|scenarios). Server excludes verification_strategy=manual by default (autoVerificationOnly).",
     inputSchema: S.listCoverageInput,
     execute: async (args, { postMcp }) => {

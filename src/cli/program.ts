@@ -407,7 +407,7 @@ export function buildCliProgram(): Command {
     .option("--auto-verification-only", "exclude verification_strategy=manual (server default when unset)")
     .option("--include-manual-verification", "include verification_strategy=manual (overrides --auto-verification-only)")
     .option("--file-paths <csv>", "comma-separated paths under platform tests root")
-    .option("--folder-path <path>", "folder under tests root, slash-separated")
+    .option("--folder-path <path>", "folder under tests root, slash-separated (omit to cover the whole project)")
     .action(async (opts) => {
       const body: Record<string, unknown> = {};
       const release = cliReleaseLabel(opts);
