@@ -166,10 +166,11 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
     TESTCHIMP_CODE_COVERAGE: "1",
     ...(batchId ? { TESTCHIMP_COVERAGE_BATCH_ID: batchId } : {}),
   };
-  if (!reportLayer && opts.release) {
-    const set = env.TESTCHIMP_RELEASE?.trim();
-    if (set && set !== opts.release) log(`--release ${opts.release} replaces TESTCHIMP_RELEASE=${set} for this command.`);
-    childEnv.TESTCHIMP_RELEASE = opts.release;
+  // The reporter would label test results too, which --release must not do, so it is not passed on.
+  if (!reportLayer && opts.release && collectors.length > own.length && env.TESTCHIMP_RELEASE?.trim() !== opts.release) {
+    log(
+      `--release does not label the coverage the Playwright reporter records. To put these results and their coverage in that release too, set TESTCHIMP_RELEASE=${opts.release}.`,
+    );
   }
   log(`Running: ${opts.command.join(" ")}`);
   const run = deps.runCommand ?? defaultRunCommand;
@@ -177,8 +178,7 @@ export async function runBatch(opts: RunBatchOpts, deps: RunBatchDeps): Promise<
 
   if (!own.length) {
     log(
-      `Command finished (exit=${exitCode}). The Playwright reporter records live coverage, in a batch for each run` +
-        (opts.release ? `, labelled with release ${opts.release}.` : "."),
+      `Command finished (exit=${exitCode}). The Playwright reporter records live coverage, in a batch for each run.`,
     );
     return { batchId, layer: opts.layer, release: opts.release, exitCode, deferredCollected: 0 };
   }

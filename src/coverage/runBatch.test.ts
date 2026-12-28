@@ -240,12 +240,27 @@ describe("runBatch e2e beside the Playwright reporter", () => {
     }
   });
 
-  it("gives the release label to the reporter, so it lands on the batches that hold the results", async () => {
-    assert.equal((await run({ collectors: live, release: "1.2.3" })).child.TESTCHIMP_RELEASE, "1.2.3");
-    const other = await run({ collectors: live, release: "1.2.3", env: { TESTCHIMP_RELEASE: "1.2.2" } });
-    assert.equal(other.child.TESTCHIMP_RELEASE, "1.2.3");
-    assert.ok(other.logs.some((l) => /TESTCHIMP_RELEASE=1\.2\.2/.test(l)));
-    assert.equal((await run({ collectors: live, env: { TESTCHIMP_RELEASE: "1.2.2" } })).child.TESTCHIMP_RELEASE, "1.2.2");
+  it("never gives the results a release the user did not set", async () => {
+    // The reporter labels test results from these variables, so they must reach the command as the user left them.
+    for (const env of [{}, { TESTCHIMP_RELEASE: "1.2.2" }, { TESTCHIMP_RELEASE: "1.2.3" }, { TESTCHIMP_RELEASE_NAME: "n" }]) {
+      for (const collectors of [live, [...live, { type: "coverage-py", dataDir: "d" }]]) {
+        const { child } = await run({ collectors, release: "1.2.3", env });
+        for (const name of ["TESTCHIMP_RELEASE", "TESTCHIMP_RELEASE_NAME"]) {
+          assert.equal(child[name], (env as NodeJS.ProcessEnv)[name], name);
+        }
+      }
+    }
+  });
+
+  it("says once how to put the results and their coverage in the release", async () => {
+    const hint = (logs: string[]) => logs.filter((l) => /set TESTCHIMP_RELEASE=1\.2\.3/.test(l));
+    for (const env of [{}, { TESTCHIMP_RELEASE: "1.2.2" }]) {
+      assert.equal(hint((await run({ collectors: live, release: "1.2.3", env })).logs).length, 1);
+    }
+    // Nothing to say: already set, no --release, or no live collector.
+    assert.equal(hint((await run({ collectors: live, release: "1.2.3", env: { TESTCHIMP_RELEASE: "1.2.3" } })).logs).length, 0);
+    assert.ok(!(await run({ collectors: live })).logs.some((l) => /TESTCHIMP_RELEASE/.test(l)));
+    assert.equal(hint((await run({ collectors: [{ type: "coverage-py", dataDir: "d" }], release: "1.2.3" })).logs).length, 0);
   });
 
   it("opens one batch of its own for deferred collectors only, and sends batch_open once", async () => {

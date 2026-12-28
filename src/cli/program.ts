@@ -2367,7 +2367,7 @@ export function buildCliProgram(): Command {
     .description(
       "Open a coverage batch (not an execution / SmartTest batch), run a command, then collect evidence and close. " +
         "Unit and integration read testReports after the suite. E2E finishes deferred collectors; live ones are recorded by " +
-        "the Playwright reporter, in a batch for each run, and --release reaches those through TESTCHIMP_RELEASE. " +
+        "the Playwright reporter, in a batch for each run, which --release does not label. " +
         "Example: testchimp coverage run-batch --layer unit --release <label> -- ./gradlew test --rerun-tasks",
     )
     .requiredOption("--layer <e2e|unit|integration>", "coverage layer for this batch")
