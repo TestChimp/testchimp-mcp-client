@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- `coverage run-batch --layer e2e` now shares one batch with the Playwright reporter, so `--release` labels the batch that has the coverage. Before, it also created an empty batch and labelled that one. It no longer writes `.testchimp-batch-invocation-id` into the repository.
+- `coverage run-batch --layer e2e` no longer creates an empty extra batch and labels that one. `--release` is now passed to the Playwright reporter as `TESTCHIMP_RELEASE`, so it labels each run's batch, its test results included. The CLI opens a batch of its own only for deferred collectors (coverage.py, deferred Go, Rust and .NET), and it no longer reports a status for live collectors. It no longer writes `.testchimp-batch-invocation-id` into the repository.
 - When `TESTCHIMP_BACKEND_URL` is on this machine and `TESTCHIMP_INGRESS_URL` is not set, ingress calls go to the same address, not to the TestChimp service.
 - `coverage doctor` warns when coverage.py is not configured with `sigterm = true`. Without it, a stopped Python server can lose some or all of its data.
 

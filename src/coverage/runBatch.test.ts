@@ -188,86 +188,78 @@ describe("runBatch", () => {
   });
 });
 
-describe("runBatch e2e with the Playwright reporter", () => {
-  const e2eLib = (root: string, collectors: any[] = [{ type: "browser" }, { type: "node-inspector", endpoints: ["127.0.0.1:9229"] }]) => ({
-    ...reportLib(root),
-    loadCodeCoverageConfig: () => ({ components: [{ name: "api", language: "typescript", sourceRoots: ["src"], collectors }] }),
-  });
-
-  /** What the reporter leaves behind: `raw/<batch>/ready.json` in the coverage dir it was given. */
-  const reporter = (active: boolean | null, seen: NodeJS.ProcessEnv[]) => async (_cmd: string[], env: NodeJS.ProcessEnv) => {
-    seen.push(env);
-    if (active !== null) {
-      const dir = path.join(env.TESTCHIMP_COVERAGE_DIR!, "raw", env.TESTCHIMP_BATCH_INVOCATION_ID!);
-      fs.mkdirSync(dir, { recursive: true });
-      fs.writeFileSync(path.join(dir, "ready.json"), JSON.stringify({ active }));
-    }
-    return 0;
-  };
-
-  async function run(opts: { active: boolean | null; release?: string; env?: NodeJS.ProcessEnv; shared?: boolean }) {
+describe("runBatch e2e beside the Playwright reporter", () => {
+  async function run(opts: {
+    collectors: any[];
+    release?: string;
+    env?: NodeJS.ProcessEnv;
+  }) {
     const root = tmpRepo();
     const posts: { path: string; body: any }[] = [];
-    const seen: NodeJS.ProcessEnv[] = [];
+    const logs: string[] = [];
+    let child: NodeJS.ProcessEnv = {};
+    let postsBeforeCommand = 0;
     const result = await runBatch(
-      { layer: "e2e", release: opts.release, command: ["playwright", "test"], shared: opts.shared },
+      { layer: "e2e", release: opts.release, command: ["sh", "-c", "playwright test a && playwright test b"] },
       {
-        lib: e2eLib(root),
+        lib: {
+          ...reportLib(root),
+          loadCodeCoverageConfig: () => ({ components: [{ name: "api", language: "typescript", sourceRoots: ["src"], collectors: opts.collectors }] }),
+          coveragePyReport: async () => "{}",
+          parseCoveragePyJson: () => new Map([["src/a.ts", new Map()]]),
+          normalizeSourcePath: () => null,
+        },
         post: async (p, body) => void posts.push({ path: p, body }),
-        log: () => {},
+        log: (l) => void logs.push(l),
         cwd: root,
         env: opts.env ?? {},
-        runCommand: reporter(opts.active, seen),
+        runCommand: async (_c, env) => {
+          child = env;
+          postsBeforeCommand = posts.length;
+          return 0;
+        },
       },
     );
-    const opens = posts.filter((p) => p.path === "/api/coverage/batch_open").map((p) => p.body);
-    const closes = posts.filter((p) => p.path === "/api/coverage/batch_close").map((p) => p.body);
-    return { root, result, env: seen[0], opens, closes };
+    return { root, result, posts, logs, child, postsBeforeCommand };
   }
 
-  it("shares one batch id with the reporter and leaves its statuses alone", async () => {
-    const { root, result, env, opens, closes } = await run({ active: true });
-    assert.match(result.batchId, /^[0-9a-f-]{36}$/);
-    assert.equal(env.TESTCHIMP_BATCH_INVOCATION_ID, result.batchId);
-    assert.equal(opens.length, 1);
-    assert.equal(opens[0].batchInvocationId, result.batchId);
-    assert.deepEqual(closes.map((c) => c.collectors), [[]]);
-    assert.equal(fs.existsSync(path.join(root, ".testchimp-batch-invocation-id")), false);
-    // Raw files are the reporter's scratch: kept only long enough to see that it ran.
-    assert.equal(env.TESTCHIMP_COVERAGE_KEEP_RAW, "1");
-    assert.equal(env.TESTCHIMP_COVERAGE_DIR!.startsWith(root), false);
-    assert.equal(fs.existsSync(env.TESTCHIMP_COVERAGE_DIR!), false);
-  });
+  const live = [{ type: "browser" }, { type: "node-inspector", endpoints: ["127.0.0.1:9229"] }];
 
-  it("closes the collectors itself when no reporter took the batch", async () => {
-    for (const active of [null, false]) {
-      const { closes, opens } = await run({ active, release: "1.0" });
-      assert.equal(opens.length, 1);
-      assert.deepEqual(
-        closes[0].collectors.map((c: any) => [c.collectorType, c.status]),
-        [["browser", "CODE_COLLECTOR_NOT_COLLECTED"], ["node-inspector", "CODE_COLLECTOR_NOT_COLLECTED"]],
-      );
+  it("leaves every Playwright run its own batch, id, statuses and raw files", async () => {
+    const callerEnv = { TESTCHIMP_COVERAGE_DIR: "mine", TESTCHIMP_BATCH_INVOCATION_ID: "not/a-valid-id" };
+    for (const env of [{}, callerEnv]) {
+      const { root, result, posts, child } = await run({ collectors: live, env });
+      // Nothing is posted: no empty extra batch, and nothing that could replace what a run reported.
+      assert.deepEqual(posts, []);
+      assert.equal(result.batchId, "");
+      assert.equal(result.exitCode, 0);
+      for (const name of ["TESTCHIMP_BATCH_INVOCATION_ID", "TESTCHIMP_COVERAGE_DIR", "TESTCHIMP_COVERAGE_KEEP_RAW", "TESTCHIMP_BATCH_ID_FILE"]) {
+        assert.equal(child[name], (env as NodeJS.ProcessEnv)[name], name);
+      }
+      assert.equal(fs.existsSync(path.join(root, ".testchimp-batch-invocation-id")), false);
     }
   });
 
-  it("puts the release label back after the reporter's batch_open", async () => {
-    const { opens, result } = await run({ active: true, release: "1.2.3", shared: true, env: { TESTCHIMP_BRANCH: "main" } });
-    assert.equal(opens.length, 2);
-    assert.equal(opens[1].batchInvocationId, result.batchId);
-    assert.equal(opens[1].release, "1.2.3");
-    assert.equal(opens[1].branch, "main");
-    assert.equal(opens[1].shared, true);
-    assert.deepEqual(opens[1].collectors.map((c: any) => c.resetCapable), [false, false]);
+  it("gives the release label to the reporter, so it lands on the batches that hold the results", async () => {
+    assert.equal((await run({ collectors: live, release: "1.2.3" })).child.TESTCHIMP_RELEASE, "1.2.3");
+    const other = await run({ collectors: live, release: "1.2.3", env: { TESTCHIMP_RELEASE: "1.2.2" } });
+    assert.equal(other.child.TESTCHIMP_RELEASE, "1.2.3");
+    assert.ok(other.logs.some((l) => /TESTCHIMP_RELEASE=1\.2\.2/.test(l)));
+    assert.equal((await run({ collectors: live, env: { TESTCHIMP_RELEASE: "1.2.2" } })).child.TESTCHIMP_RELEASE, "1.2.2");
   });
 
-  it("keeps a batch id and coverage dir the caller set, and raw files when asked", async () => {
-    const dir = tmpRepo();
-    const { result, env } = await run({
-      active: true,
-      env: { TESTCHIMP_BATCH_INVOCATION_ID: "mine-1", TESTCHIMP_COVERAGE_DIR: dir, TESTCHIMP_COVERAGE_KEEP_RAW: "1" },
+  it("opens one batch of its own for deferred collectors only, and sends batch_open once", async () => {
+    const { result, posts, postsBeforeCommand } = await run({
+      collectors: [...live, { type: "coverage-py", dataDir: "d" }],
+      release: "1.2.3",
     });
-    assert.equal(result.batchId, "mine-1");
-    assert.equal(env.TESTCHIMP_COVERAGE_DIR, dir);
-    assert.equal(fs.existsSync(path.join(dir, "raw", "mine-1", "ready.json")), true);
+    const opens = posts.filter((p) => p.path === "/api/coverage/batch_open").map((p) => p.body);
+    assert.equal(postsBeforeCommand, 1);
+    assert.equal(opens.length, 1);
+    assert.equal(opens[0].batchInvocationId, result.batchId);
+    assert.equal(opens[0].release, "1.2.3");
+    assert.deepEqual(opens[0].collectors.map((c: any) => c.collectorType), ["coverage-py"]);
+    const listed = posts.filter((p) => p.path === "/api/coverage/batch_close").flatMap((p) => p.body.collectors.map((c: any) => c.collectorType));
+    assert.deepEqual([...new Set(listed)], ["coverage-py"]);
   });
 });
