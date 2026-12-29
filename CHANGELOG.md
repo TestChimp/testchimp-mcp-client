@@ -5,7 +5,7 @@
 ### Added
 
 - `query-truecoverage` and `list-truecoverage-dimensions`: broader TrueCoverage read tools (MCP + CLI). Old TrueCoverage tool names stay callable.
-- `AGENTS.md` contributor rules for the listed-tool budget, and `npm run check-tool-budget` / `scripts/check-tool-budget.mjs`.
+- `AGENTS.md` contributor rules for the listed-tool budget (unlist after a skill transition; removal needs an owner decision), and `npm run check-tool-budget` / `scripts/check-tool-budget.mjs`.
 
 ### Changed
 

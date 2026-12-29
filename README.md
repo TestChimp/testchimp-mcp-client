@@ -217,7 +217,7 @@ docker run -p 8080:8080 -e TESTCHIMP_MCP_PUBLIC_URL=https://mcp.example.com test
 
 ## MCP API 2.0.0
 
-`@testchimp/cli` **2.11.0** lists 99 stdio / 98 hosted tools (108 registered; superseded TrueCoverage names and `get-release-code-coverage` stay callable but unlisted). Prefer `query-truecoverage` and `list-truecoverage-dimensions`. See [MIGRATION.md](./MIGRATION.md) and [skill-handoff.md](./skill-handoff.md).
+`@testchimp/cli` **2.11.0** lists 99 stdio / 98 hosted tools (108 registered; superseded TrueCoverage names and `get-release-code-coverage` stay callable but unlisted). Prefer `query-truecoverage` and `list-truecoverage-dimensions`. See [MIGRATION.md](./MIGRATION.md).
 
 `@testchimp/cli` **2.0.2** matches TestChimp MCP API 2.0.0 (88 tools). **2.0.2** adds `ask-user-question-async`. **2.0.0** shipped 87 tools, including all 70 `/api/mcp/*` paths plus bot/workspace helpers. Several 1.x tools were consolidated:
 
