@@ -244,9 +244,9 @@ describe("MCP API 2.0 consolidations", () => {
     return { request, result };
   }
 
-  it("registers 100 MCP 2.0 tools", () => {
-    assert.equal(TOOL_DEFINITIONS.length, 106);
-    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 106);
+  it("registers MCP tools including unlisted aliases", () => {
+    assert.equal(TOOL_DEFINITIONS.length, 108);
+    assert.equal(Object.keys(TOOL_ANNOTATIONS).length, 108);
   });
 
   it("advertises extended get-org-capabilities fields", () => {
@@ -651,7 +651,8 @@ describe("MCP API 2.0 consolidations", () => {
     await assert.rejects(() => capture("get-code-coverage-tree", { folder: "web" }), /folder/);
   });
 
-  it("maps release code coverage (deprecated alias)", async () => {
+  it("maps release code coverage (deprecated unlisted alias)", async () => {
+    assert.equal(getToolDefinition("get-release-code-coverage")?.unlisted, true);
     assert.deepEqual((await capture("get-release-code-coverage", { release: " 1.2 " })).request, {
       path: "/api/mcp/get_release_code_coverage",
       body: { release: "1.2" },
@@ -677,6 +678,153 @@ describe("MCP API 2.0 consolidations", () => {
       },
     );
     assert.equal(annotationsForTool("get-release-code-coverage").readOnlyHint, true);
+  });
+
+  it("maps query-truecoverage views to the same backends as the old tools", async () => {
+    const scope = {
+      environment: "QA",
+      timeWindow: { relativeWindow: "604800s" },
+    };
+    assert.deepEqual(
+      (await capture("query-truecoverage", { view: "events", baseScope: scope, comparisonScope: scope })).request,
+      {
+        path: "/api/mcp/truecoverage_list_events",
+        body: {
+          baseExecutionScope: scope,
+          comparisonExecutionScope: scope,
+        },
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("get-truecoverage-events", {
+          baseExecutionScope: scope,
+          comparisonExecutionScope: scope,
+        })
+      ).request,
+      {
+        path: "/api/mcp/truecoverage_list_events",
+        body: {
+          baseExecutionScope: scope,
+          comparisonExecutionScope: scope,
+        },
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("query-truecoverage", {
+          view: "event-details",
+          eventTitle: "Checkout",
+          baseExecutionScope: scope,
+        })
+      ).request,
+      {
+        path: "/api/mcp/truecoverage_event_details",
+        body: { eventTitle: "Checkout", baseExecutionScope: scope },
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("query-truecoverage", {
+          view: "time-series",
+          baseScope: scope,
+          eventTitle: "Checkout",
+          metricType: "SESSION_COUNT",
+        })
+      ).request,
+      {
+        path: "/api/mcp/truecoverage_event_time_series",
+        body: { baseExecutionScope: scope, eventTitle: "Checkout", metricType: "SESSION_COUNT" },
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("query-truecoverage", {
+          view: "transition",
+          eventTitle: "A",
+          nextEventTitle: "B",
+          baseScope: scope,
+          coverageScope: scope,
+        })
+      ).request,
+      {
+        path: "/api/mcp/truecoverage_detailed_event_transition",
+        body: {
+          eventTitle: "A",
+          nextEventTitle: "B",
+          baseScope: scope,
+          coverageScope: scope,
+        },
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("query-truecoverage", {
+          view: "child-tree",
+          eventTitle: "A",
+          baseScope: scope,
+        })
+      ).request,
+      {
+        path: "/api/mcp/truecoverage_list_child_event_tree",
+        body: { eventTitle: "A", baseScope: scope },
+      },
+    );
+    await assert.rejects(() => capture("query-truecoverage", { view: "events" }), /baseScope/);
+    await assert.rejects(
+      () => capture("query-truecoverage", { view: "transition", baseScope: scope, eventTitle: "A" }),
+      /nextEventTitle/,
+    );
+  });
+
+  it("maps list-truecoverage-dimensions kinds to the same backends as the old tools", async () => {
+    assert.deepEqual((await capture("list-truecoverage-dimensions", { kind: "environments" })).request, {
+      path: "/api/mcp/list_rum_environments",
+      body: {},
+    });
+    assert.deepEqual((await capture("list-rum-environments", {})).request, {
+      path: "/api/mcp/list_rum_environments",
+      body: {},
+    });
+    assert.deepEqual(
+      (await capture("list-truecoverage-dimensions", { kind: "session-metadata-keys" })).request,
+      { path: "/api/mcp/truecoverage_session_metadata_keys", body: {} },
+    );
+    assert.deepEqual((await capture("get-truecoverage-session-metadata-keys", {})).request, {
+      path: "/api/mcp/truecoverage_session_metadata_keys",
+      body: {},
+    });
+    assert.deepEqual(
+      (
+        await capture("list-truecoverage-dimensions", {
+          kind: "event-metadata-keys",
+          eventTitle: "Checkout",
+        })
+      ).request,
+      { path: "/api/mcp/truecoverage_event_metadata_keys", body: { eventTitle: "Checkout" } },
+    );
+    assert.deepEqual(
+      (await capture("get-truecoverage-event-metadata-keys", { eventTitle: "Checkout" })).request,
+      { path: "/api/mcp/truecoverage_event_metadata_keys", body: { eventTitle: "Checkout" } },
+    );
+    await assert.rejects(
+      () => capture("list-truecoverage-dimensions", { kind: "event-metadata-keys" }),
+      /eventTitle/,
+    );
+    for (const kebab of [
+      "list-rum-environments",
+      "get-truecoverage-events",
+      "get-truecoverage-event-details",
+      "get-truecoverage-child-event-tree",
+      "get-truecoverage-event-transition",
+      "get-truecoverage-event-time-series",
+      "get-truecoverage-session-metadata-keys",
+      "get-truecoverage-event-metadata-keys",
+    ]) {
+      assert.equal(getToolDefinition(kebab)?.unlisted, true, kebab);
+    }
+    assert.equal(getToolDefinition("query-truecoverage")?.unlisted, undefined);
+    assert.equal(getToolDefinition("list-truecoverage-dimensions")?.unlisted, undefined);
   });
 
   it("maps feature flag coverage tools", async () => {

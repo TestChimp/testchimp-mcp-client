@@ -75,6 +75,8 @@ export const TOOL_ANNOTATIONS: Record<string, ToolAnnotationsHints> = {
   "list-bunnyshell-environment-events": readOnly("List BunnyShell Environment Events", true),
   "list-bunnyshell-workflow-jobs": readOnly("List BunnyShell Workflow Jobs", true),
   "get-bunnyshell-workflow-job-logs": readOnly("Get BunnyShell Workflow Job Logs", true),
+  "query-truecoverage": readOnly("Query TrueCoverage"),
+  "list-truecoverage-dimensions": readOnly("List TrueCoverage Dimensions"),
   "list-rum-environments": readOnly("List RUM Environments"),
   "get-truecoverage-events": readOnly("Get TrueCoverage Events"),
   "get-truecoverage-event-details": readOnly("Get TrueCoverage Event Details"),

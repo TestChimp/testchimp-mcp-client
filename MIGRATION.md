@@ -62,3 +62,25 @@ New tools and 2.0 request shapes:
 CLI subcommands match the kebab-case MCP names. Nested `bot` / `workspace` aliases (`bot ack`, `bot register-profile`, `workspace save-creds`, …) are unchanged.
 
 **CLI release labels (2.0.1):** pass a release catalog version with `--release <label>` (alias `--release-version`). Do not use `--version` — that prints the CLI version only. Applies to `get-release`, `get-release-details` (alias of `get-release`), `upsert-release`, `manage-test-run`, and every other command that takes a release label. MCP / `--json-input` field names stay `version` on `get-release` and `upsert-release`.
+
+## MCP tool surface 2.11.0 (`@testchimp/cli` 2.11.0)
+
+Minimum CLI for the new listed tools: **2.11.0**. Old names stay callable (MCP `tools/call`, CLI, `runTool`) but are omitted from `tools/list` in both stdio and hosted modes.
+
+| Old tool (now unlisted) | New listed tool | How to call the new tool |
+|---|---|---|
+| `list-rum-environments` | `list-truecoverage-dimensions` | `kind=environments` |
+| `get-truecoverage-session-metadata-keys` | `list-truecoverage-dimensions` | `kind=session-metadata-keys` |
+| `get-truecoverage-event-metadata-keys` | `list-truecoverage-dimensions` | `kind=event-metadata-keys`, `eventTitle` required |
+| `get-truecoverage-events` | `query-truecoverage` | `view=events`, prefer `baseScope` / `comparisonScope` (still accepts `baseExecutionScope` / `comparisonExecutionScope`) |
+| `get-truecoverage-event-details` | `query-truecoverage` | `view=event-details`, `eventTitle`, scopes as above |
+| `get-truecoverage-event-time-series` | `query-truecoverage` | `view=time-series`, optional `eventTitle` / `metricType` |
+| `get-truecoverage-event-transition` | `query-truecoverage` | `view=transition`, `eventTitle`, `nextEventTitle`; optional `comparisonScope` or legacy `coverageScope` |
+| `get-truecoverage-child-event-tree` | `query-truecoverage` | `view=child-tree`, `eventTitle`; optional `comparisonScope` or legacy `coverageScope` |
+| `get-release-code-coverage` | `get-code-coverage` | `release` required for the old behaviour; `coverageScope=CHANGED` (server default for the deprecated path). Prefer `get-code-coverage` with optional `release` and `coverageScope` CHANGED or ALL |
+
+`get-eaas-config` stays standalone and listed. Story/scenario create and update tools are unchanged.
+
+**Unlisted vs hosted-omitted:** `unlisted: true` tools remain registered so `tools/call` works when a host invokes them by name. `HOSTED_OMITTED_TOOLS` (`save-workspace-creds`) is not registered on the hosted server at all. Risk: some hosts only offer listed tools to the model, so agents that discover tools solely from `tools/list` will not see unlisted names; keep calling them from the skill/CLI until those playbooks move to the new names.
+
+**Hosted binding args:** `projectId`, `projectApiKey` and `botId` descriptions are shortened on every hosted tool; the full binding rules are in hosted server `instructions`. Per-tool text still says prefer `projectId` and never print the key.

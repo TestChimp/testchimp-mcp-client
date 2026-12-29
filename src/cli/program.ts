@@ -1314,6 +1314,50 @@ export function buildCliProgram(): Command {
       console.log(out);
     });
 
+  addTruecoverageScopeFlags(
+    program
+      .command("query-truecoverage")
+      .description(TOOL_DEFINITIONS.find((t) => t.kebab === "query-truecoverage")!.description)
+      .addOption(jsonInputOption())
+      .requiredOption(
+        "--view <name>",
+        "events | event-details | time-series | transition | child-tree",
+      )
+      .option("--event-title <title>", "Required for event-details, transition, child-tree")
+      .option("--next-event-title <title>", "Required for transition")
+      .option(
+        "--metric-type <name>",
+        "Optional for time-series: SESSION_COUNT | RELATIVE_FREQUENCY | …",
+      ),
+  ).action(async (opts) => {
+    const body: Record<string, unknown> = { view: String(opts.view) };
+    if (opts.eventTitle) body.eventTitle = String(opts.eventTitle);
+    if (opts.nextEventTitle) body.nextEventTitle = String(opts.nextEventTitle);
+    if (opts.metricType) body.metricType = String(opts.metricType);
+    const base = scopeFromFlags(opts);
+    if (base) body.baseScope = base;
+    const merged = mergeBodies(body, opts.jsonInput);
+    const out = await runTool("query-truecoverage", merged, { postMcp });
+    console.log(out);
+  });
+
+  program
+    .command("list-truecoverage-dimensions")
+    .description(TOOL_DEFINITIONS.find((t) => t.kebab === "list-truecoverage-dimensions")!.description)
+    .addOption(jsonInputOption())
+    .requiredOption(
+      "--kind <name>",
+      "environments | session-metadata-keys | event-metadata-keys",
+    )
+    .option("--event-title <title>", "Required for event-metadata-keys")
+    .action(async (opts) => {
+      const body: Record<string, unknown> = { kind: String(opts.kind) };
+      if (opts.eventTitle) body.eventTitle = String(opts.eventTitle);
+      const merged = mergeBodies(body, opts.jsonInput);
+      const out = await runTool("list-truecoverage-dimensions", merged, { postMcp });
+      console.log(out);
+    });
+
   program
     .command("list-rum-environments")
     .description(TOOL_DEFINITIONS.find((t) => t.kebab === "list-rum-environments")!.description)

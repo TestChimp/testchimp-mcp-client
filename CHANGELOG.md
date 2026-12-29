@@ -1,5 +1,21 @@
 # Changelog
 
+## 2.11.0
+
+### Added
+
+- `query-truecoverage` and `list-truecoverage-dimensions`: broader TrueCoverage read tools (MCP + CLI). Old TrueCoverage tool names stay callable.
+- `AGENTS.md` contributor rules for the listed-tool budget, and `npm run check-tool-budget` / `scripts/check-tool-budget.mjs`.
+
+### Changed
+
+- Hosted binding argument descriptions (`projectId`, `projectApiKey`, `botId`) are shortened; full binding rules move into hosted server instructions. Per-tool text still says prefer `projectId` and never print the key.
+- Listed MCP tool count drops from 106 stdio / 105 hosted to 99 / 98 by unlisting superseded TrueCoverage names and `get-release-code-coverage`.
+
+### Deprecated
+
+- These names are unlisted (still callable): `list-rum-environments`, `get-truecoverage-events`, `get-truecoverage-event-details`, `get-truecoverage-child-event-tree`, `get-truecoverage-event-transition`, `get-truecoverage-event-time-series`, `get-truecoverage-session-metadata-keys`, `get-truecoverage-event-metadata-keys`, `get-release-code-coverage`. See `MIGRATION.md`.
+
 ## 2.10.3
 
 ### Fixed
