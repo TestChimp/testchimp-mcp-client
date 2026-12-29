@@ -4,17 +4,19 @@
 
 ### Added
 
-- `query-truecoverage` and `list-truecoverage-dimensions`: broader TrueCoverage read tools (MCP + CLI). Old TrueCoverage tool names stay callable.
+- `query-truecoverage` and `list-truecoverage-dimensions`: broader TrueCoverage read tools (MCP + CLI).
 - `AGENTS.md` contributor rules for the listed-tool budget (unlist after a skill transition; removal needs an owner decision), and `npm run check-tool-budget` / `scripts/check-tool-budget.mjs`.
+- `unlisted` tool support: registered and callable via `tools/call` / CLI, omitted from `tools/list`.
 
 ### Changed
 
 - Hosted binding argument descriptions (`projectId`, `projectApiKey`, `botId`) are shortened; full binding rules move into hosted server instructions. Per-tool text still says prefer `projectId` and never print the key.
-- Listed MCP tool count drops from 106 stdio / 105 hosted to 99 / 98 by unlisting superseded TrueCoverage names and `get-release-code-coverage`.
+- Listed MCP tool count moves from 106 stdio / 105 hosted to 107 / 106 (two new TrueCoverage tools; `get-release-code-coverage` unlisted).
 
 ### Deprecated
 
-- These names are unlisted (still callable): `list-rum-environments`, `get-truecoverage-events`, `get-truecoverage-event-details`, `get-truecoverage-child-event-tree`, `get-truecoverage-event-transition`, `get-truecoverage-event-time-series`, `get-truecoverage-session-metadata-keys`, `get-truecoverage-event-metadata-keys`, `get-release-code-coverage`. See `MIGRATION.md`.
+- These TrueCoverage names stay **listed** with a deprecation note pointing at the new tool and `view` / `kind` (hiding deferred to a later release, owner decision): `list-rum-environments`, `get-truecoverage-events`, `get-truecoverage-event-details`, `get-truecoverage-child-event-tree`, `get-truecoverage-event-transition`, `get-truecoverage-event-time-series`, `get-truecoverage-session-metadata-keys`, `get-truecoverage-event-metadata-keys`.
+- `get-release-code-coverage` is unlisted (still callable); prefer `get-code-coverage`. See `MIGRATION.md`.
 
 ## 2.10.3
 
