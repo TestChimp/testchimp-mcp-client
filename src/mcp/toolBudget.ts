@@ -7,19 +7,19 @@ import { HOSTED_OMITTED_TOOLS } from "./server.js";
 import { TOOL_DEFINITIONS, listedToolDefinitions } from "../core/tools.js";
 
 /** Max tools returned by stdio tools/list (registered minus unlisted). */
-export const MAX_LISTED_TOOLS_STDIO = 99;
+export const MAX_LISTED_TOOLS_STDIO = 107;
 
 /** Max tools returned by hosted tools/list (stdio listed minus HOSTED_OMITTED_TOOLS). */
-export const MAX_LISTED_TOOLS_HOSTED = 98;
+export const MAX_LISTED_TOOLS_HOSTED = 106;
 
 /**
  * Max JSON character length of the hosted tools/list payload (array of tool descriptors).
- * Recorded at the 2.11.0 post-consolidation measurement (173278); small headroom for schema churn.
+ * Recorded at 2.11.0 with TrueCoverage old names still listed (197575); small headroom for schema churn.
  */
-export const MAX_HOSTED_TOOL_LIST_CHARS = 174000;
+export const MAX_HOSTED_TOOL_LIST_CHARS = 198000;
 
-/** Max JSON character length of the stdio tools/list payload (measured 131335 at 2.11.0). */
-export const MAX_STDIO_TOOL_LIST_CHARS = 132000;
+/** Max JSON character length of the stdio tools/list payload (measured 152066 at 2.11.0). */
+export const MAX_STDIO_TOOL_LIST_CHARS = 153000;
 
 export interface ToolBudgetSnapshot {
   registered: number;

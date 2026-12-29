@@ -70,12 +70,14 @@ Minimum CLI for the new listed tools: **2.11.0**.
 | Metric | Before (2.10.3) | After (2.11.0) |
 |---|---:|---:|
 | Registered tools | 106 | 108 |
-| Listed stdio `tools/list` | 106 | 99 |
-| Listed hosted `tools/list` | 105 | 98 |
-| Stdio list JSON chars | 142100 | 131335 |
-| Hosted list JSON chars | 217718 | 173278 |
+| Listed stdio `tools/list` | 106 | 107 |
+| Listed hosted `tools/list` | 105 | 106 |
+| Stdio list JSON chars | 142100 | 152066 |
+| Hosted list JSON chars | 217718 | 197575 |
 
-| Old tool (still callable; currently unlisted) | New listed tool | How to call the new tool |
+The eight old TrueCoverage tools stay **listed** this release (schemas and behaviour unchanged) with a brief deprecation note pointing at the new tool and `view` / `kind`. Hiding them from `tools/list` is deferred to a later release and needs an explicit owner decision after skills stop teaching those MCP names.
+
+| Old tool (listed; deprecated) | New listed tool | How to call the new tool |
 |---|---|---|
 | `list-rum-environments` | `list-truecoverage-dimensions` | `kind=environments` |
 | `get-truecoverage-session-metadata-keys` | `list-truecoverage-dimensions` | `kind=session-metadata-keys` |
@@ -85,7 +87,9 @@ Minimum CLI for the new listed tools: **2.11.0**.
 | `get-truecoverage-event-time-series` | `query-truecoverage` | `view=time-series`, optional `eventTitle` / `metricType` |
 | `get-truecoverage-event-transition` | `query-truecoverage` | `view=transition`, `eventTitle`, `nextEventTitle`; optional `comparisonScope` or legacy `coverageScope` |
 | `get-truecoverage-child-event-tree` | `query-truecoverage` | `view=child-tree`, `eventTitle`; optional `comparisonScope` or legacy `coverageScope` |
-| `get-release-code-coverage` | `get-code-coverage` | `release` required for the old behaviour; `coverageScope=CHANGED` (server default for the deprecated path). Prefer `get-code-coverage` with optional `release` and `coverageScope` CHANGED or ALL |
+| `get-release-code-coverage` (unlisted) | `get-code-coverage` | `release` required for the old behaviour; `coverageScope=CHANGED` (server default for the deprecated path). Prefer `get-code-coverage` with optional `release` and `coverageScope` CHANGED or ALL |
+
+`get-release-code-coverage` stays unlisted: the skill already directs agents to `get-code-coverage`, so the AGENTS.md transition rule for names that existing skills still call over MCP does not require it to stay listed. It remains callable via CLI and `tools/call`.
 
 Example CLI (new tools):
 
@@ -123,7 +127,7 @@ MCP / `--json-input` for a full scope (all ExecutionScope fields):
 
 New tools post to the same `/api/mcp/truecoverage_*` and `list_rum_environments` paths as the old tools. They do not introduce new backend tool-name paths.
 
-**Unlisted vs hosted-omitted:** `unlisted: true` tools remain registered so `tools/call` and the CLI still work when invoked by name. `HOSTED_OMITTED_TOOLS` (`save-workspace-creds`) is not registered on the hosted server at all. Mainstream MCP hosts only offer listed tools to the model, so older skills that still call superseded names over MCP will not see them after unlisting until those playbooks move to the new names. Removal of a callable alias needs an explicit owner decision.
+**Unlisted vs hosted-omitted:** `unlisted: true` tools remain registered so `tools/call` and the CLI still work when invoked by name. In 2.11.0 only `get-release-code-coverage` is unlisted among the consolidation aliases. `HOSTED_OMITTED_TOOLS` (`save-workspace-creds`) is not registered on the hosted server at all. Mainstream MCP hosts only offer listed tools to the model, so do not unlist the eight TrueCoverage names until skills stop teaching them; that hide step needs an owner decision. Removal of a callable alias also needs an explicit owner decision.
 
 **Hosted binding args:** `projectId`, `projectApiKey` and `botId` descriptions are shortened on every hosted tool; the full binding rules are in hosted server `instructions`. Per-tool text still says prefer `projectId` and never print the key.
 

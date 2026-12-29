@@ -875,8 +875,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "time-series optional metricType: SESSION_COUNT | RELATIVE_FREQUENCY | PERCENTAGE_TERMINAL_EVENT | " +
       "SESSION_POSITION | TIME_TO_NEXT_EVENT | REVERSE_INDEX | TIME_FROM_START | TIME_TO_END | TIME_SINCE_PREVIOUS_EVENT. " +
       "Call list-truecoverage-dimensions kind=environments first to pick environment tags. " +
-      "Replaces get-truecoverage-events, get-truecoverage-event-details, get-truecoverage-event-time-series, " +
-      "get-truecoverage-event-transition and get-truecoverage-child-event-tree (those names stay callable, unlisted).",
+      "Prefer this over get-truecoverage-events, get-truecoverage-event-details, get-truecoverage-event-time-series, " +
+      "get-truecoverage-event-transition and get-truecoverage-child-event-tree (those names stay listed this release).",
     inputSchema: S.queryTruecoverageInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.queryTruecoverageInput>;
@@ -924,8 +924,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       "TrueCoverage dimension lookup (read-only). kind=environments lists RUM environment tags for ExecutionScope.environment; " +
       "kind=session-metadata-keys lists session-level metadata keys; kind=event-metadata-keys lists keys for one eventTitle. " +
-      "Replaces list-rum-environments, get-truecoverage-session-metadata-keys and get-truecoverage-event-metadata-keys " +
-      "(those names stay callable, unlisted).",
+      "Prefer this over list-rum-environments, get-truecoverage-session-metadata-keys and get-truecoverage-event-metadata-keys " +
+      "(those names stay listed this release).",
     inputSchema: S.listTruecoverageDimensionsInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.listTruecoverageDimensionsInput>;
@@ -936,18 +936,17 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "list-rum-environments",
-    unlisted: true,
     description:
-      "Unlisted alias of list-truecoverage-dimensions kind=environments. List distinct RUM environment tags for this project. " +
-      "Call this first to choose environment values for TrueCoverage ExecutionScope.environment (e.g. QA, production).",
+      "Deprecated: prefer list-truecoverage-dimensions kind=environments. " +
+      "List distinct RUM environment tags for this project. Call this first to choose environment values " +
+      "for TrueCoverage ExecutionScope.environment (e.g. QA, production).",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/list_rum_environments", {}),
   },
   {
     kebab: "get-truecoverage-events",
-    unlisted: true,
     description:
-      "Unlisted alias of query-truecoverage view=events. TrueCoverage event funnel summaries (ListEventsRequest). " +
+      "Deprecated: prefer query-truecoverage view=events. TrueCoverage event funnel summaries (ListEventsRequest). " +
       "baseExecutionScope is the real-user / primary environment; optional comparisonExecutionScope for coverage " +
       "(set automationEmitsOnly:true on comparison for test-tagged emits only). " +
       "Each scope needs environment + timeWindow: { relativeWindow: \"604800s\" } or { fixedWindow: { startTime, endTime } } (RFC 3339). " +
@@ -967,9 +966,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-event-details",
-    unlisted: true,
     description:
-      "Unlisted alias of query-truecoverage view=event-details. TrueCoverage drill-down for one event (GetEventDetailsRequest). " +
+      "Deprecated: prefer query-truecoverage view=event-details. TrueCoverage drill-down for one event (GetEventDetailsRequest). " +
       "Requires eventTitle plus baseExecutionScope (environment + timeWindow). " +
       "Optional comparisonExecutionScope for coverage columns (automationEmitsOnly on comparison). " +
       "Same timeWindow / platform rules as get-truecoverage-events.",
@@ -988,9 +986,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-child-event-tree",
-    unlisted: true,
     description:
-      "Unlisted alias of query-truecoverage view=child-tree. TrueCoverage next-event tree after an event (ListChildEventTreeRequest). " +
+      "Deprecated: prefer query-truecoverage view=child-tree. TrueCoverage next-event tree after an event (ListChildEventTreeRequest). " +
       "Requires eventTitle, baseScope (environment + timeWindow); optional coverageScope for PRESENT/ABSENT. " +
       "Note: metadataFilters on scopes are ignored for transition stats. Field names are baseScope/coverageScope " +
       "(not baseExecutionScope).",
@@ -1007,9 +1004,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-event-transition",
-    unlisted: true,
     description:
-      "Unlisted alias of query-truecoverage view=transition. TrueCoverage detailed transition stats between two events " +
+      "Deprecated: prefer query-truecoverage view=transition. TrueCoverage detailed transition stats between two events " +
       "(GetDetailedEventTransitionSummaryRequest). Requires eventTitle, nextEventTitle, baseScope (environment + timeWindow); " +
       "optional coverageScope. metadataFilters on scopes are ignored. Uses baseScope/coverageScope field names.",
     inputSchema: S.getTruecoverageEventTransitionInput,
@@ -1026,9 +1022,8 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-event-time-series",
-    unlisted: true,
     description:
-      "Unlisted alias of query-truecoverage view=time-series. TrueCoverage daily time series for one metric (EventTimeSeriesRequest). " +
+      "Deprecated: prefer query-truecoverage view=time-series. TrueCoverage daily time series for one metric (EventTimeSeriesRequest). " +
       "Requires baseExecutionScope (environment + timeWindow). Optional eventTitle and metricType: " +
       "SESSION_COUNT | RELATIVE_FREQUENCY | PERCENTAGE_TERMINAL_EVENT | SESSION_POSITION | " +
       "TIME_TO_NEXT_EVENT | REVERSE_INDEX | TIME_FROM_START | TIME_TO_END | TIME_SINCE_PREVIOUS_EVENT.",
@@ -1045,18 +1040,16 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-session-metadata-keys",
-    unlisted: true,
     description:
-      "Unlisted alias of list-truecoverage-dimensions kind=session-metadata-keys. " +
+      "Deprecated: prefer list-truecoverage-dimensions kind=session-metadata-keys. " +
       "List session-level metadata keys observed in RUM for TrueCoverage filters.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/truecoverage_session_metadata_keys", {}),
   },
   {
     kebab: "get-truecoverage-event-metadata-keys",
-    unlisted: true,
     description:
-      "Unlisted alias of list-truecoverage-dimensions kind=event-metadata-keys. " +
+      "Deprecated: prefer list-truecoverage-dimensions kind=event-metadata-keys. " +
       "List metadata keys for a given event title (ListEventMetadataKeysRequest). " +
       "Pass eventTitle (CLI: --event-title or json-input).",
     inputSchema: S.eventMetadataKeysInput,
