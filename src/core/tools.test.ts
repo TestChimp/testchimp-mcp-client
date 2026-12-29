@@ -811,17 +811,20 @@ describe("MCP API 2.0 consolidations", () => {
       () => capture("list-truecoverage-dimensions", { kind: "event-metadata-keys" }),
       /eventTitle/,
     );
-    for (const kebab of [
-      "list-rum-environments",
-      "get-truecoverage-events",
-      "get-truecoverage-event-details",
-      "get-truecoverage-child-event-tree",
-      "get-truecoverage-event-transition",
-      "get-truecoverage-event-time-series",
-      "get-truecoverage-session-metadata-keys",
-      "get-truecoverage-event-metadata-keys",
-    ]) {
-      assert.equal(getToolDefinition(kebab)?.unlisted, true, kebab);
+    const deprecated = [
+      ["list-rum-environments", /list-truecoverage-dimensions kind=environments/],
+      ["get-truecoverage-events", /query-truecoverage view=events/],
+      ["get-truecoverage-event-details", /query-truecoverage view=event-details/],
+      ["get-truecoverage-child-event-tree", /query-truecoverage view=child-tree/],
+      ["get-truecoverage-event-transition", /query-truecoverage view=transition/],
+      ["get-truecoverage-event-time-series", /query-truecoverage view=time-series/],
+      ["get-truecoverage-session-metadata-keys", /list-truecoverage-dimensions kind=session-metadata-keys/],
+      ["get-truecoverage-event-metadata-keys", /list-truecoverage-dimensions kind=event-metadata-keys/],
+    ] as const;
+    for (const [kebab, note] of deprecated) {
+      assert.equal(getToolDefinition(kebab)?.unlisted, undefined, `${kebab} stays listed this release`);
+      assert.match(getToolDefinition(kebab)?.description ?? "", /Deprecated:/, kebab);
+      assert.match(getToolDefinition(kebab)?.description ?? "", note, kebab);
     }
     assert.equal(getToolDefinition("query-truecoverage")?.unlisted, undefined);
     assert.equal(getToolDefinition("list-truecoverage-dimensions")?.unlisted, undefined);

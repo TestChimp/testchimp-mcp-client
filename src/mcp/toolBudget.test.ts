@@ -35,16 +35,19 @@ describe("tool budget and unlisted tools", () => {
     assert.ok(listed.tools.some((t) => t.name === "query-truecoverage"));
     assert.ok(listed.tools.some((t) => t.name === "list-truecoverage-dimensions"));
     assert.ok(listed.tools.some((t) => t.name === "get-eaas-config"));
+    assert.ok(listed.tools.some((t) => t.name === "list-rum-environments"), "TrueCoverage old names stay listed");
+    assert.ok(listed.tools.some((t) => t.name === "get-truecoverage-events"));
+    assert.ok(!listed.tools.some((t) => t.name === "get-release-code-coverage"));
 
     const call = await client.callTool({
-      name: "list-rum-environments",
-      arguments: {},
+      name: "get-release-code-coverage",
+      arguments: { release: "1.0" },
     });
     // No backend in unit tests: call is dispatched (not "not found"). Error text may be HTTP-related.
     const text = Array.isArray(call.content)
       ? call.content.map((c) => ("text" in c ? String(c.text) : "")).join("")
       : "";
-    assert.ok(!/Tool list-rum-environments not found/i.test(text), text);
+    assert.ok(!/Tool get-release-code-coverage not found/i.test(text), text);
     assert.ok(!/Unknown tool/i.test(text), text);
 
     await client.close();
