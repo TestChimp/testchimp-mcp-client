@@ -1,9 +1,10 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
+import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z, type ZodTypeAny } from "zod";
 import { currentRequestAuth, isValidProjectId, postIngress, postMcp, runWithRequestAuth } from "../core/client.js";
 import { annotationsForTool } from "../core/toolAnnotations.js";
-import { TOOL_DEFINITIONS, runTool } from "../core/tools.js";
+import { TOOL_DEFINITIONS, UNLISTED_TOOL_NAMES, runTool } from "../core/tools.js";
 import { PACKAGE_VERSION } from "../core/version.js";
 
 function textResult(json: string) {
@@ -23,10 +24,16 @@ export interface CreateMcpServerOptions {
 
 /**
  * Tools that write the caller's laptop. Hosted mcp.testchimp.io cannot do that, so they are omitted
- * from HTTP tools/list (annotation tests still require a TOOL_DEFINITIONS entry). Hosted / plugin
- * agents should write `.testchimp/project.json` with a file-write tool.
+ * from HTTP registration entirely (not merely unlisted). Annotation tests still require a TOOL_DEFINITIONS
+ * entry. Hosted / plugin agents should write `.testchimp/project.json` with a file-write tool.
  */
 export const HOSTED_OMITTED_TOOLS: ReadonlySet<string> = new Set(["save-workspace-creds"]);
+
+/**
+ * Tools registered and callable via tools/call and the CLI, but omitted from tools/list
+ * (stdio and hosted). Prefer the consolidated replacements in MIGRATION.md.
+ */
+export { UNLISTED_TOOL_NAMES };
 
 export const BINDING_ARGS = {
   projectId: z
@@ -35,28 +42,21 @@ export const BINDING_ARGS = {
     .min(1)
     .max(64)
     .optional()
-    .describe(
-      "The TestChimp project this repo belongs to: projectId from the repo's .testchimp/project.json (older " +
-        "repos: creds.json). Pass it on every call when working in a repo. Not a secret."
-    ),
+    .describe("Prefer projectId from .testchimp/project.json (not a secret). See server instructions."),
   projectApiKey: z
     .string()
     .trim()
     .min(8)
     .max(256)
     .optional()
-    .describe(
-      "Project API key. QA bots: required on every call except get-bot-credentials, get-project-credentials " +
-        "and get-bot-compat. Others: only to look up a repo's projectId via get-project-credentials when its " +
-        "creds file has a key but no projectId. Prefer projectId. Never print it."
-    ),
+    .describe("Prefer projectId. Never print the key. See server instructions."),
   botId: z
     .string()
     .trim()
     .min(1)
     .max(64)
     .optional()
-    .describe("QA bots: your botId from your stored TestChimp binding."),
+    .describe("QA bots: botId from your TestChimp binding. See server instructions."),
 };
 
 /** The tool's schema plus the binding arguments, when it is an object schema. */
@@ -88,7 +88,39 @@ export const HOSTED_SERVER_INSTRUCTIONS =
   "If the testchimp skill is not among your available skills, tell the user TestChimp needs it: in a coding " +
   "agent, offer to run `npx skills add testchimphq/testchimp-skills -g -y` and run it once they agree; in a " +
   "chat app, ask them to run it for their coding agent. In a repo with neither " +
-  ".testchimp/project.json nor the older .testchimp/creds.json, then run /testchimp connect-project.";
+  ".testchimp/project.json nor the older .testchimp/creds.json, then run /testchimp connect-project. " +
+  "Project binding on every tool: prefer projectId from the repo's .testchimp/project.json (older repos: " +
+  "creds.json); it is not a secret. Pass projectId on every call when working in a repo. Use projectApiKey " +
+  "only when you must look up a repo's projectId via get-project-credentials (key present, no projectId), or " +
+  "when a QA bot requires the key on every call except get-bot-credentials, get-project-credentials and " +
+  "get-bot-compat. Prefer projectId over projectApiKey. Never print the key. QA bots also pass botId from " +
+  "their stored TestChimp binding.";
+
+type ListToolsHandler = (
+  request: unknown,
+  extra: unknown,
+) => { tools: Array<{ name: string }> } | Promise<{ tools: Array<{ name: string }> }>;
+
+/**
+ * Keep unlisted tools registered (so tools/call and the CLI still work) but drop them from tools/list.
+ * The TypeScript MCP SDK's disable() both hides and blocks calls, so we wrap the list handler instead.
+ */
+function installUnlistedToolsListFilter(server: McpServer, unlisted: ReadonlySet<string>): void {
+  const protocol = server.server as unknown as {
+    _requestHandlers: Map<string, ListToolsHandler>;
+  };
+  const original = protocol._requestHandlers.get("tools/list");
+  if (!original) {
+    throw new Error("tools/list handler missing after tool registration");
+  }
+  server.server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
+    const result = await original(request, extra);
+    return {
+      ...result,
+      tools: result.tools.filter((tool) => !unlisted.has(tool.name)),
+    };
+  });
+}
 
 /** McpServer with every TestChimp tool registered (shared by stdio and HTTP transports). */
 export function createMcpServer(options: CreateMcpServerOptions = {}): McpServer {
@@ -139,6 +171,7 @@ export function createMcpServer(options: CreateMcpServerOptions = {}): McpServer
       }
     );
   }
+  installUnlistedToolsListFilter(server, UNLISTED_TOOL_NAMES);
   return server;
 }
 

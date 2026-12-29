@@ -30,6 +30,7 @@ export const RELEASE_LABEL_COMMANDS = new Set([
   "get-code-coverage-tree",
   "get-release-code-coverage",
   "release-scan",
+  "query-truecoverage",
   "get-truecoverage-events",
   "get-truecoverage-event-details",
   "get-truecoverage-child-event-tree",

@@ -35,6 +35,11 @@ export interface ToolDefinition {
   description: string;
   inputSchema: ZodTypeAny;
   execute: (args: unknown, ctx: ToolContext) => Promise<string>;
+  /**
+   * When true, the tool stays registered and callable (MCP tools/call, CLI, runTool)
+   * but is omitted from tools/list in both stdio and hosted modes.
+   */
+  unlisted?: boolean;
 }
 
 function platformToProtoEnum(platform: "web" | "ios" | "android"): string {
@@ -860,22 +865,94 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     },
   },
   {
-    kebab: "list-rum-environments",
+    kebab: "query-truecoverage",
     description:
-      "List distinct RUM environment tags for this project. Call this first to choose environment values " +
-      "for TrueCoverage ExecutionScope.environment (e.g. QA, production).",
+      "TrueCoverage RUM query (read-only). Choose view: events | event-details | time-series | transition | child-tree. " +
+      "Prefer baseScope (environment + timeWindow: { relativeWindow: \"604800s\" } or { fixedWindow: { startTime, endTime } }). " +
+      "Optional comparisonScope for coverage columns (automationEmitsOnly:true for test-tagged emits). " +
+      "Legacy aliases baseExecutionScope / comparisonExecutionScope / coverageScope are accepted. " +
+      "event-details, transition and child-tree need eventTitle; transition also needs nextEventTitle. " +
+      "time-series optional metricType: SESSION_COUNT | RELATIVE_FREQUENCY | PERCENTAGE_TERMINAL_EVENT | " +
+      "SESSION_POSITION | TIME_TO_NEXT_EVENT | REVERSE_INDEX | TIME_FROM_START | TIME_TO_END | TIME_SINCE_PREVIOUS_EVENT. " +
+      "Call list-truecoverage-dimensions kind=environments first to pick environment tags. " +
+      "Replaces get-truecoverage-events, get-truecoverage-event-details, get-truecoverage-event-time-series, " +
+      "get-truecoverage-event-transition and get-truecoverage-child-event-tree (those names stay callable, unlisted).",
+    inputSchema: S.queryTruecoverageInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.queryTruecoverageInput>;
+      const base = a.baseScope ?? a.baseExecutionScope;
+      if (!base) throw new Error("baseScope is required");
+      const comparison = a.comparisonScope ?? a.comparisonExecutionScope ?? a.coverageScope;
+      if (a.view === "events") {
+        const body: Record<string, unknown> = { baseExecutionScope: executionScopeBody(base) };
+        if (comparison != null) body.comparisonExecutionScope = executionScopeBody(comparison);
+        return postMcp("/api/mcp/truecoverage_list_events", body);
+      }
+      if (a.view === "event-details") {
+        const body: Record<string, unknown> = {
+          eventTitle: a.eventTitle,
+          baseExecutionScope: executionScopeBody(base),
+        };
+        if (comparison != null) body.comparisonExecutionScope = executionScopeBody(comparison);
+        return postMcp("/api/mcp/truecoverage_event_details", body);
+      }
+      if (a.view === "time-series") {
+        const body: Record<string, unknown> = { baseExecutionScope: executionScopeBody(base) };
+        if (a.eventTitle != null) body.eventTitle = a.eventTitle;
+        if (a.metricType != null) body.metricType = a.metricType;
+        return postMcp("/api/mcp/truecoverage_event_time_series", body);
+      }
+      if (a.view === "transition") {
+        const body: Record<string, unknown> = {
+          eventTitle: a.eventTitle,
+          nextEventTitle: a.nextEventTitle,
+          baseScope: executionScopeBody(base),
+        };
+        if (comparison != null) body.coverageScope = executionScopeBody(comparison);
+        return postMcp("/api/mcp/truecoverage_detailed_event_transition", body);
+      }
+      const body: Record<string, unknown> = {
+        eventTitle: a.eventTitle,
+        baseScope: executionScopeBody(base),
+      };
+      if (comparison != null) body.coverageScope = executionScopeBody(comparison);
+      return postMcp("/api/mcp/truecoverage_list_child_event_tree", body);
+    },
+  },
+  {
+    kebab: "list-truecoverage-dimensions",
+    description:
+      "TrueCoverage dimension lookup (read-only). kind=environments lists RUM environment tags for ExecutionScope.environment; " +
+      "kind=session-metadata-keys lists session-level metadata keys; kind=event-metadata-keys lists keys for one eventTitle. " +
+      "Replaces list-rum-environments, get-truecoverage-session-metadata-keys and get-truecoverage-event-metadata-keys " +
+      "(those names stay callable, unlisted).",
+    inputSchema: S.listTruecoverageDimensionsInput,
+    execute: async (args, { postMcp }) => {
+      const a = args as z.infer<typeof S.listTruecoverageDimensionsInput>;
+      if (a.kind === "environments") return postMcp("/api/mcp/list_rum_environments", {});
+      if (a.kind === "session-metadata-keys") return postMcp("/api/mcp/truecoverage_session_metadata_keys", {});
+      return postMcp("/api/mcp/truecoverage_event_metadata_keys", { eventTitle: a.eventTitle });
+    },
+  },
+  {
+    kebab: "list-rum-environments",
+    unlisted: true,
+    description:
+      "Unlisted alias of list-truecoverage-dimensions kind=environments. List distinct RUM environment tags for this project. " +
+      "Call this first to choose environment values for TrueCoverage ExecutionScope.environment (e.g. QA, production).",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/list_rum_environments", {}),
   },
   {
     kebab: "get-truecoverage-events",
+    unlisted: true,
     description:
-      "TrueCoverage event funnel summaries (ListEventsRequest). " +
+      "Unlisted alias of query-truecoverage view=events. TrueCoverage event funnel summaries (ListEventsRequest). " +
       "baseExecutionScope is the real-user / primary environment; optional comparisonExecutionScope for coverage " +
       "(set automationEmitsOnly:true on comparison for test-tagged emits only). " +
       "Each scope needs environment + timeWindow: { relativeWindow: \"604800s\" } or { fixedWindow: { startTime, endTime } } (RFC 3339). " +
       "Optional platform: web|ios|android or WEB_/IOS_/ANDROID_EXECUTION_PLATFORM. " +
-      "Prefer list-rum-environments first.",
+      "Prefer list-truecoverage-dimensions kind=environments first.",
     inputSchema: S.listTruecoverageEventsInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.listTruecoverageEventsInput>;
@@ -890,8 +967,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-event-details",
+    unlisted: true,
     description:
-      "TrueCoverage drill-down for one event (GetEventDetailsRequest). " +
+      "Unlisted alias of query-truecoverage view=event-details. TrueCoverage drill-down for one event (GetEventDetailsRequest). " +
       "Requires eventTitle plus baseExecutionScope (environment + timeWindow). " +
       "Optional comparisonExecutionScope for coverage columns (automationEmitsOnly on comparison). " +
       "Same timeWindow / platform rules as get-truecoverage-events.",
@@ -910,8 +988,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-child-event-tree",
+    unlisted: true,
     description:
-      "TrueCoverage next-event tree after an event (ListChildEventTreeRequest). " +
+      "Unlisted alias of query-truecoverage view=child-tree. TrueCoverage next-event tree after an event (ListChildEventTreeRequest). " +
       "Requires eventTitle, baseScope (environment + timeWindow); optional coverageScope for PRESENT/ABSENT. " +
       "Note: metadataFilters on scopes are ignored for transition stats. Field names are baseScope/coverageScope " +
       "(not baseExecutionScope).",
@@ -928,10 +1007,11 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-event-transition",
+    unlisted: true,
     description:
-      "TrueCoverage detailed transition stats between two events (GetDetailedEventTransitionSummaryRequest). " +
-      "Requires eventTitle, nextEventTitle, baseScope (environment + timeWindow); optional coverageScope. " +
-      "metadataFilters on scopes are ignored. Uses baseScope/coverageScope field names.",
+      "Unlisted alias of query-truecoverage view=transition. TrueCoverage detailed transition stats between two events " +
+      "(GetDetailedEventTransitionSummaryRequest). Requires eventTitle, nextEventTitle, baseScope (environment + timeWindow); " +
+      "optional coverageScope. metadataFilters on scopes are ignored. Uses baseScope/coverageScope field names.",
     inputSchema: S.getTruecoverageEventTransitionInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.getTruecoverageEventTransitionInput>;
@@ -946,8 +1026,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-event-time-series",
+    unlisted: true,
     description:
-      "TrueCoverage daily time series for one metric (EventTimeSeriesRequest). " +
+      "Unlisted alias of query-truecoverage view=time-series. TrueCoverage daily time series for one metric (EventTimeSeriesRequest). " +
       "Requires baseExecutionScope (environment + timeWindow). Optional eventTitle and metricType: " +
       "SESSION_COUNT | RELATIVE_FREQUENCY | PERCENTAGE_TERMINAL_EVENT | SESSION_POSITION | " +
       "TIME_TO_NEXT_EVENT | REVERSE_INDEX | TIME_FROM_START | TIME_TO_END | TIME_SINCE_PREVIOUS_EVENT.",
@@ -964,13 +1045,18 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-truecoverage-session-metadata-keys",
-    description: "List session-level metadata keys observed in RUM for TrueCoverage filters.",
+    unlisted: true,
+    description:
+      "Unlisted alias of list-truecoverage-dimensions kind=session-metadata-keys. " +
+      "List session-level metadata keys observed in RUM for TrueCoverage filters.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => postMcp("/api/mcp/truecoverage_session_metadata_keys", {}),
   },
   {
     kebab: "get-truecoverage-event-metadata-keys",
+    unlisted: true,
     description:
+      "Unlisted alias of list-truecoverage-dimensions kind=event-metadata-keys. " +
       "List metadata keys for a given event title (ListEventMetadataKeysRequest). " +
       "Pass eventTitle (CLI: --event-title or json-input).",
     inputSchema: S.eventMetadataKeysInput,
@@ -1758,8 +1844,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   },
   {
     kebab: "get-release-code-coverage",
+    unlisted: true,
     description:
-      "Deprecated alias of get-code-coverage with coverageScope=CHANGED and release required. Prefer get-code-coverage " +
+      "Deprecated unlisted alias of get-code-coverage with coverageScope=CHANGED and release required. Prefer get-code-coverage " +
       "(optional release → latest, optional functionId, CHANGED|ALL scope). Code change coverage for a release " +
       "(read-only): which functions changed since the prior release and whether E2E tests executed them. Response has " +
       "changeSetStatus, headSha, priorSha, summary, totalMatching and nextPageToken. When changeSetStatus is MISSING, " +
@@ -2324,6 +2411,16 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
 ];
 
 const TOOL_BY_KEBAB = new Map(TOOL_DEFINITIONS.map((t) => [t.kebab, t]));
+
+/** Tools omitted from tools/list but still registered and callable. */
+export const UNLISTED_TOOL_NAMES: ReadonlySet<string> = new Set(
+  TOOL_DEFINITIONS.filter((t) => t.unlisted).map((t) => t.kebab),
+);
+
+/** Definitions that appear in the default tools/list. */
+export function listedToolDefinitions(): ToolDefinition[] {
+  return TOOL_DEFINITIONS.filter((t) => !t.unlisted);
+}
 
 /** CLI / skill aliases that resolve to a registered kebab MCP tool. */
 export const TOOL_NAME_ALIASES: Record<string, string> = {

@@ -768,6 +768,83 @@ export const eventMetadataKeysInput = z.object({
   eventTitle: z.string().min(1),
 });
 
+/** Views for query-truecoverage (replaces five TrueCoverage read tools). */
+export const truecoverageQueryViewSchema = z.enum([
+  "events",
+  "event-details",
+  "time-series",
+  "transition",
+  "child-tree",
+]);
+
+/**
+ * Unified TrueCoverage query. Prefer baseScope / comparisonScope.
+ * Legacy per-view names (baseExecutionScope, comparisonExecutionScope, coverageScope) are still accepted.
+ */
+export const queryTruecoverageInput = z
+  .object({
+    view: truecoverageQueryViewSchema,
+    eventTitle: z.string().min(1).optional(),
+    nextEventTitle: z.string().min(1).optional(),
+    metricType: eventTimeSeriesMetricSchema.optional(),
+    baseScope: executionScopeSchema.optional(),
+    comparisonScope: executionScopeSchema.optional(),
+    /** Alias of baseScope (events, event-details, time-series). */
+    baseExecutionScope: executionScopeSchema.optional(),
+    /** Alias of comparisonScope (events, event-details). */
+    comparisonExecutionScope: executionScopeSchema.optional(),
+    /** Alias of comparisonScope (transition, child-tree). */
+    coverageScope: executionScopeSchema.optional(),
+  })
+  .superRefine((v, ctx) => {
+    const base = v.baseScope ?? v.baseExecutionScope;
+    if (!base) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "baseScope is required (or baseExecutionScope)",
+        path: ["baseScope"],
+      });
+    }
+    if (v.view === "event-details" || v.view === "transition" || v.view === "child-tree") {
+      if (!(v.eventTitle ?? "").trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: `${v.view} requires eventTitle`,
+          path: ["eventTitle"],
+        });
+      }
+    }
+    if (v.view === "transition" && !(v.nextEventTitle ?? "").trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "transition requires nextEventTitle",
+        path: ["nextEventTitle"],
+      });
+    }
+  });
+
+/** Dimension kinds for list-truecoverage-dimensions. */
+export const truecoverageDimensionKindSchema = z.enum([
+  "environments",
+  "session-metadata-keys",
+  "event-metadata-keys",
+]);
+
+export const listTruecoverageDimensionsInput = z
+  .object({
+    kind: truecoverageDimensionKindSchema,
+    eventTitle: z.string().min(1).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.kind === "event-metadata-keys" && !(v.eventTitle ?? "").trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "event-metadata-keys requires eventTitle",
+        path: ["eventTitle"],
+      });
+    }
+  });
+
 export const ephemeralEnvironmentActionSchema = z.enum([
   "CONFIG",
   "PROVISION",
