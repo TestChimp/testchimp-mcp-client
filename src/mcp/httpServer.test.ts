@@ -4,7 +4,8 @@ import type { Server } from "node:http";
 import { after, afterEach, before, describe, it } from "node:test";
 import { TOOL_ANNOTATIONS } from "../core/toolAnnotations.js";
 import { UNLISTED_TOOL_NAMES } from "../core/tools.js";
-import { HOSTED_OMITTED_TOOLS } from "./server.js";
+import { HOSTED_OMITTED_TOOLS, HOSTED_SERVER_INSTRUCTIONS } from "./server.js";
+import { PACKAGE_VERSION } from "../core/version.js";
 import { createMcpHttpServer, isExpiredJwt, resetAuthServerMetadataCache } from "./httpServer.js";
 
 const originalFetch = globalThis.fetch;
@@ -62,9 +63,35 @@ describe("remote MCP over HTTP", () => {
       remotes: Array<{ type: string; url: string }>;
     };
     assert.equal(card.name, "io.testchimp/qa");
-    assert.ok(card.version);
+    assert.equal(card.version, PACKAGE_VERSION);
     assert.ok(card.description.length <= 100);
     assert.deepEqual(card.remotes, [{ type: "streamable-http", url: "https://mcp.example.com/mcp" }]);
+  });
+
+  it("sends hosted setup instructions on initialize", async () => {
+    const res = await originalFetch(`${baseUrl}/mcp`, {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer caller-jwt",
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: {
+          protocolVersion: "2024-11-05",
+          capabilities: {},
+          clientInfo: { name: "test", version: "0" },
+        },
+      }),
+    });
+    assert.equal(res.status, 200);
+    const payload = (await res.json()) as { result?: { instructions?: string } };
+    assert.equal(payload.result?.instructions, HOSTED_SERVER_INSTRUCTIONS);
+    assert.match(payload.result?.instructions ?? "", /npx skills add testchimphq\/testchimp-skills/);
+    assert.doesNotMatch(payload.result?.instructions ?? "", /finish setup in the TestChimp web app/);
   });
 
   it("serves /.well-known/ai-catalog.json pointing at the Server Card", async () => {

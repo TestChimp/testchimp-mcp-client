@@ -1785,6 +1785,20 @@ describe("get-onboarding-status", () => {
   it("is annotated read-only", () => {
     assert.equal(annotationsForTool("get-onboarding-status").readOnlyHint, true);
   });
+
+  it("adds next_step when the backend still wants connect-project", async () => {
+    const result = await runTool(
+      "get-onboarding-status",
+      {},
+      {
+        postMcp: async () => JSON.stringify({ nextStepCommand: "/testchimp connect-project" }),
+      },
+    );
+    const parsed = JSON.parse(result) as { next_step: string; nextStepCommand: string };
+    assert.equal(parsed.nextStepCommand, "/testchimp connect-project");
+    assert.match(parsed.next_step, /npx skills add testchimphq\/testchimp-skills/);
+    assert.match(parsed.next_step, /\/testchimp connect-project/);
+  });
 });
 
 describe("create-project", () => {
@@ -1814,12 +1828,13 @@ describe("create-project", () => {
 });
 
 describe("list-projects", () => {
-  it("posts to /api/mcp/list_my_projects with an empty body and returns the JSON unchanged", async () => {
+  it("posts to /api/mcp/list_my_projects with an empty body and sets next_step from the project list", async () => {
     const response = JSON.stringify({
       projects: [
         { projectId: "p1", projectName: "Alpha" },
         { projectId: "p2", projectName: "Beta", repoUrl: "https://github.com/acme/beta" },
       ],
+      next_step: "Ask the user to finish setting up in TestChimp: https://prod.testchimp.io/",
     });
     let request: { path: string; body: unknown } | undefined;
 
@@ -1835,7 +1850,10 @@ describe("list-projects", () => {
     );
 
     assert.deepEqual(request, { path: "/api/mcp/list_my_projects", body: {} });
-    assert.deepEqual(JSON.parse(result), JSON.parse(response));
+    const parsed = JSON.parse(result) as { next_step: string; projects: unknown[] };
+    assert.equal(parsed.projects.length, 2);
+    assert.match(parsed.next_step, /\/testchimp connect-project \(the project name is optional/);
+    assert.doesNotMatch(parsed.next_step, /prod\.testchimp\.io/);
   });
 });
 
