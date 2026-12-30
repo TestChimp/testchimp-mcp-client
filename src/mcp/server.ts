@@ -3,9 +3,12 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z, type ZodTypeAny } from "zod";
 import { currentRequestAuth, isValidProjectId, postIngress, postMcp, runWithRequestAuth } from "../core/client.js";
+import { HOSTED_SERVER_INSTRUCTIONS } from "../core/setupGuidance.js";
 import { annotationsForTool } from "../core/toolAnnotations.js";
 import { TOOL_DEFINITIONS, UNLISTED_TOOL_NAMES, runTool } from "../core/tools.js";
 import { PACKAGE_VERSION } from "../core/version.js";
+
+export { HOSTED_SERVER_INSTRUCTIONS };
 
 function textResult(json: string) {
   return {
@@ -78,23 +81,6 @@ export function splitBindingArgs(args: Record<string, unknown>): {
   const bot = typeof botId === "string" && botId.trim() ? botId.trim() : undefined;
   return { toolArgs, projectApiKey: key, projectId: project, botId: bot };
 }
-
-/** Sent to hosted clients (chat apps and coding agents) on initialize. */
-export const HOSTED_SERVER_INSTRUCTIONS =
-  "When starting work with TestChimp, call list-projects and follow its next_step if it has one. An account " +
-  "with no project of its own (none, or only the sample project: isDemo, named .DemoProject) should preferably " +
-  "finish setup in the TestChimp web app, using the link in next_step. If the user would rather do it here, " +
-  "confirm a project name with them and use create-project; never create a project they did not ask for. " +
-  "If the testchimp skill is not among your available skills, tell the user TestChimp needs it: in a coding " +
-  "agent, offer to run `npx skills add testchimphq/testchimp-skills -g -y` and run it once they agree; in a " +
-  "chat app, ask them to run it for their coding agent. In a repo with neither " +
-  ".testchimp/project.json nor the older .testchimp/creds.json, then run /testchimp connect-project. " +
-  "Project binding on every tool: prefer projectId from the repo's .testchimp/project.json (older repos: " +
-  "creds.json); it is not a secret. Pass projectId on every call when working in a repo. Use projectApiKey " +
-  "only when you must look up a repo's projectId via get-project-credentials (key present, no projectId), or " +
-  "when a QA bot requires the key on every call except get-bot-credentials, get-project-credentials and " +
-  "get-bot-compat. Prefer projectId over projectApiKey. Never print the key. QA bots also pass botId from " +
-  "their stored TestChimp binding.";
 
 type ListToolsHandler = (
   request: unknown,

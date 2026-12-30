@@ -16,6 +16,13 @@ import { resolveGitHeadSha } from "./gitSha.js";
 import { parseDateBoundToMillis, parseUtcDateBoundToMillis } from "./dates.js";
 import { buildAgentTraceabilityPayload, resolveToolchainVersions } from "./agentTraceability.js";
 import { persistWorkspaceCreds } from "../workspace/workspaceCredsFile.js";
+import {
+  applyListProjectsNextStep,
+  applyOnboardingNextStep,
+  looksLikeBackendNoProjectError,
+  noProjectBoundGuidance,
+  SKILL_INSTALL_COMMAND,
+} from "./setupGuidance.js";
 
 export interface ToolContext {
   postMcp: PostMcpFn;
@@ -1988,16 +1995,19 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       "Return this project's onboarding progress (project created, agent connected, project init, run QA, " +
       "create release, and follow-ups such as verifying a test) and `nextStepCommand`: the /testchimp command to suggest next, " +
-      "or empty when the next step happens in the TestChimp UI. Also returns verifyTestsUrl when " +
-      "available: share it with the user exactly as given. Read-only. Call at the end of a workflow and " +
-      "tell the user the next step.",
+      "or empty when the next step happens in the TestChimp UI. When the agent is not connected yet, " +
+      "next_step has the skill-install and /testchimp connect-project commands: follow it. Also returns " +
+      "verifyTestsUrl when available: share it with the user exactly as given. Read-only. Call at the end " +
+      "of a workflow and tell the user the next step.",
     inputSchema: S.getOnboardingStatusInput,
     execute: async (args, { postMcp }) => {
       const a = args as z.infer<typeof S.getOnboardingStatusInput>;
       const userId =
         a.userId?.trim() ||
         (currentRequestAuth()?.isolated !== true ? process.env.TESTCHIMP_USER_ID?.trim() : undefined);
-      return postMcp("/api/mcp/get_onboarding_status", userId ? { userId } : {});
+      return applyOnboardingNextStep(
+        await postMcp("/api/mcp/get_onboarding_status", userId ? { userId } : {}),
+      );
     },
   },
   {
@@ -2222,21 +2232,22 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "OAuth connections: list the TestChimp projects the signed-in user belongs to ({projectId, projectName, " +
       "repoUrl?, isDemo?}) and setupUrl. Used by /testchimp connect-project to bind a repo to a project. " +
       "isDemo marks the built-in sample project, which is not a project for any repo. next_step says what to do " +
-      "or check next, including installing the testchimp skill: follow it. Needs no projectId.",
+      "or check next, including installing the testchimp skill and /testchimp connect-project: follow it. Needs no projectId.",
     inputSchema: S.emptyInput,
-    execute: async (_args, { postMcp }) => postMcp("/api/mcp/list_my_projects", {}),
+    execute: async (_args, { postMcp }) => applyListProjectsNextStep(await postMcp("/api/mcp/list_my_projects", {})),
   },
   {
     kebab: "create-project",
     description:
       "OAuth connections, organisation admins: create a TestChimp project for a repo that has none. Call " +
-      "list-projects first (isDemo entries do not count) and offer the web app link from its next_step; use this " +
-      "tool when the user would rather create it here. Confirm the project name with the user, and never " +
-      "create a project the user did not ask for. Returns {projectId, projectName, workspaceUrl, created, " +
-      "nextStep}; created is false when the user already had that project. No API key is returned: then " +
-      "(a) repo open and TestChimp skill installed: continue /testchimp connect-project (get-project-credentials, " +
-      "write .testchimp/creds.json, get-eaas-config). (b) repo open, skill missing: run " +
-      "`npx skills add testchimphq/testchimp-skills -g -y`, then ask the user to run /testchimp connect-project. " +
+      "list-projects first (isDemo entries do not count). If the account has no project of its own, confirm " +
+      "the project name with the user and use this tool; never create a project the user did not ask for. " +
+      "Returns {projectId, projectName, workspaceUrl, created, nextStep}; created is false when the user " +
+      "already had that project. No API key is returned: then " +
+      "(a) repo open and TestChimp skill installed: continue /testchimp connect-project. (b) repo open, skill " +
+      "missing: run `" +
+      SKILL_INSTALL_COMMAND +
+      "`, then run /testchimp connect-project. " +
       "(c) no repo open (for example a chat app): ask the user to open the repo in a coding agent, install the " +
       "skill if missing, and run /testchimp connect-project.",
     inputSchema: S.createProjectInput,
@@ -2441,5 +2452,15 @@ export async function runTool(
   if (!parsed.success) {
     throw new Error(`Invalid input for ${kebab}: ${parsed.error.message}`);
   }
-  return def.execute(parsed.data, ctx);
+  try {
+    return await def.execute(parsed.data, ctx);
+  } catch (e) {
+    if (
+      e instanceof TestChimpHttpError &&
+      looksLikeBackendNoProjectError(e.status, e.body, e.message)
+    ) {
+      throw new Error(noProjectBoundGuidance());
+    }
+    throw e;
+  }
 }

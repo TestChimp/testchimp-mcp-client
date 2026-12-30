@@ -12,6 +12,7 @@
 
 - Hosted binding argument descriptions (`projectId`, `projectApiKey`, `botId`) are shortened; full binding rules move into hosted server instructions. Per-tool text still says prefer `projectId` and never print the key.
 - Listed MCP tool count moves from 106 stdio / 105 hosted to 107 / 106 (two new TrueCoverage tools; `get-release-code-coverage` unlisted).
+- Hosted server `instructions`, `list-projects` `next_step`, `get-onboarding-status`, and the no-project 400: if the repo has no `.testchimp/project.json`, install the TestChimp skill (`npx skills add testchimphq/testchimp-skills -g -y`) then run `/testchimp connect-project`. An account with no project of its own is offered `create-project` first (confirm the name; never create one unasked). Chat apps with no repo continue setup in a coding agent in the repo. The 400 is rewritten in this client; the backend interceptor message is unchanged.
 
 ### Deprecated
 
