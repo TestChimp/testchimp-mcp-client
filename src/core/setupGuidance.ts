@@ -1,9 +1,8 @@
 /**
  * Connector onboarding copy shared by hosted server instructions, list-projects next_step,
- * get-onboarding-status, and the no-project 400 rewrite.
+ * create-project nextStep, get-onboarding-status, and the no-project 400 rewrite.
  *
- * Wording is static except the project name (filled in only when the user has exactly one
- * project of their own). No em dashes.
+ * Wording is static except the project name and projectId. No em dashes.
  */
 
 export const SKILL_INSTALL_COMMAND = "npx skills add testchimphq/testchimp-skills -g -y";
@@ -14,26 +13,65 @@ export const BACKEND_NO_PROJECT_MARKER =
 
 const SAMPLE_PROJECT_NAME = ".DemoProject";
 
+export interface OwnProject {
+  projectId: string;
+  projectName: string;
+}
+
 export function connectProjectCommand(projectName?: string): string {
   const name = projectName?.trim();
   return name ? `/testchimp connect-project "${name}"` : "/testchimp connect-project";
 }
 
+/** Skill file schema: 2-space JSON, trailing newline, schemaVersion 1. */
+export function projectJsonContents(projectId?: string): string {
+  const id = projectId?.trim() || "<id>";
+  return `{"schemaVersion": 1, "projectId": "${id}"}`;
+}
+
+export function skillJustInstalledGuidance(): string {
+  return (
+    "If you just installed the TestChimp skill and it is not yet among your available skills, tell the user " +
+    "to restart Claude Code (or reload skills) and paste the same request again."
+  );
+}
+
 /**
- * The two setup steps: install the TestChimp skill, then /testchimp connect-project.
+ * Bind the repo without the skill: write project.json, commit, get-eaas-config.
+ * Never CLI or testchimp login (MCP is already authenticated).
+ */
+export function bindWithoutSkillGuidance(projectId?: string): string {
+  const id = projectId?.trim();
+  const json = projectJsonContents(id);
+  const verify = id
+    ? `Then call get-eaas-config with projectId "${id}".`
+    : "Then call get-eaas-config with that projectId.";
+  return (
+    "If you must proceed without the skill, write .testchimp/project.json at the repo root as 2-space JSON " +
+    `with a trailing newline ${json}. Tell the user to commit it. ${verify} ` +
+    "Do not use the CLI or testchimp login; MCP is already authenticated."
+  );
+}
+
+/**
+ * Skill install, connect-project, restart if the skill is not loaded, else bind without it.
  * Chat apps have no repo: setup continues in a coding agent in the repo.
  */
-export function skillThenConnectGuidance(projectName?: string): string {
+export function skillThenConnectGuidance(projectName?: string, projectId?: string): string {
   const connect = connectProjectCommand(projectName);
   const thenConnect = projectName?.trim()
-    ? `Then run ${connect}.`
-    : `Then run ${connect} (the project name is optional; without it the skill lists projects and shows a picker).`;
+    ? `If the skill is available, run ${connect}.`
+    : `If the skill is available, run ${connect} (the project name is optional; without it the skill lists projects and shows a picker).`;
   return (
     "If the TestChimp skill is not among your available skills, in a coding agent offer to run `" +
     SKILL_INSTALL_COMMAND +
     "` and run it once they agree. In a chat app with no repo, ask the user to continue setup in a coding " +
-    "agent in the repo: install the skill there, then run /testchimp connect-project. " +
-    thenConnect
+    "agent in the repo. " +
+    thenConnect +
+    " " +
+    skillJustInstalledGuidance() +
+    " " +
+    bindWithoutSkillGuidance(projectId)
   );
 }
 
@@ -45,14 +83,22 @@ export function noOwnProjectGuidance(): string {
   );
 }
 
-/** list-projects next_step: name filled in only when there is exactly one own (non-sample) project. */
-export function listProjectsNextStep(ownProjectNames: string[]): string {
-  if (ownProjectNames.length === 0) return noOwnProjectGuidance();
-  const name = ownProjectNames.length === 1 ? ownProjectNames[0] : undefined;
+/** list-projects next_step: name and id filled in only when there is exactly one own (non-sample) project. */
+export function listProjectsNextStep(ownProjects: OwnProject[]): string {
+  if (ownProjects.length === 0) return noOwnProjectGuidance();
+  const only = ownProjects.length === 1 ? ownProjects[0] : undefined;
   return (
     "Before project-scoped work, if this repo has no .testchimp/project.json (older repos still use " +
     ".testchimp/creds.json): " +
-    skillThenConnectGuidance(name)
+    skillThenConnectGuidance(only?.projectName, only?.projectId)
+  );
+}
+
+/** create-project nextStep after a project exists (id/name filled when the response has them). */
+export function createProjectNextStep(projectId?: string, projectName?: string): string {
+  return (
+    `If the TestChimp skill is available, run ${connectProjectCommand(projectName)}. ` +
+    `${skillJustInstalledGuidance()} ${bindWithoutSkillGuidance(projectId)}`
   );
 }
 
@@ -75,18 +121,21 @@ export function isOwnProject(project: { isDemo?: unknown; projectName?: unknown 
   return name !== "" && name !== SAMPLE_PROJECT_NAME;
 }
 
-export function ownProjectNamesFromListPayload(payload: unknown): string[] | undefined {
+export function ownProjectsFromListPayload(payload: unknown): OwnProject[] | undefined {
   if (!payload || typeof payload !== "object") return undefined;
   const projects = (payload as { projects?: unknown }).projects;
   if (!Array.isArray(projects)) return undefined;
-  const names: string[] = [];
+  const own: OwnProject[] = [];
   for (const item of projects) {
     if (!item || typeof item !== "object") continue;
-    const project = item as { isDemo?: unknown; projectName?: unknown };
+    const project = item as { isDemo?: unknown; projectName?: unknown; projectId?: unknown };
     if (!isOwnProject(project)) continue;
-    names.push(String(project.projectName).trim());
+    own.push({
+      projectName: String(project.projectName).trim(),
+      projectId: typeof project.projectId === "string" ? project.projectId.trim() : "",
+    });
   }
-  return names;
+  return own;
 }
 
 /** Overwrite list-projects next_step from the project list. Leaves the payload unchanged if it is not JSON. */
@@ -97,12 +146,36 @@ export function applyListProjectsNextStep(raw: string): string {
   } catch {
     return raw;
   }
-  const names = ownProjectNamesFromListPayload(parsed);
-  if (names === undefined || !parsed || typeof parsed !== "object") return raw;
-  const next = listProjectsNextStep(names);
+  const own = ownProjectsFromListPayload(parsed);
+  if (own === undefined || !parsed || typeof parsed !== "object") return raw;
+  const next = listProjectsNextStep(own);
   const out = { ...(parsed as Record<string, unknown>), next_step: next };
   if ("nextStep" in out) out.nextStep = next;
   return JSON.stringify(out);
+}
+
+function stringField(payload: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = payload[key];
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return undefined;
+}
+
+/** Overwrite create-project nextStep with bind-without-skill guidance when a project id is known. */
+export function applyCreateProjectNextStep(raw: string): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
+  const payload = parsed as Record<string, unknown>;
+  const projectId = stringField(payload, "projectId", "project_id");
+  const projectName = stringField(payload, "projectName", "project_name");
+  const next = createProjectNextStep(projectId, projectName);
+  return JSON.stringify({ ...payload, nextStep: next, next_step: next });
 }
 
 function isConnectProjectCommand(value: unknown): boolean {
@@ -141,13 +214,9 @@ export function applyOnboardingNextStep(raw: string): string {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return raw;
   const payload = parsed as Record<string, unknown>;
   if (!onboardingNeedsConnectGuidance(payload)) return raw;
-  const projectName =
-    typeof payload.projectName === "string"
-      ? payload.projectName
-      : typeof payload.project_name === "string"
-        ? payload.project_name
-        : undefined;
-  const next = skillThenConnectGuidance(projectName);
+  const projectName = stringField(payload, "projectName", "project_name");
+  const projectId = stringField(payload, "projectId", "project_id");
+  const next = skillThenConnectGuidance(projectName, projectId);
   return JSON.stringify({ ...payload, next_step: next });
 }
 
@@ -169,14 +238,15 @@ const BINDING_RULES =
 /** Sent to hosted clients (chat apps and coding agents) on initialize. */
 export const HOSTED_SERVER_INSTRUCTIONS =
   "When starting work with TestChimp, call list-projects and follow its next_step if it has one. Before " +
-  "project-scoped work, if this repo has no .testchimp/project.json (older repos still use .testchimp/creds.json), " +
-  "make sure the TestChimp skill is installed and then run /testchimp connect-project. If the skill is missing: " +
-  "in a coding agent, offer to run `" +
+  "project-scoped work, if this repo has no .testchimp/project.json (older repos still use .testchimp/creds.json): " +
+  "install the TestChimp skill if missing (`" +
   SKILL_INSTALL_COMMAND +
-  "` and run it once they agree; in a chat app with no repo, ask the user to continue setup in a coding agent " +
-  "in the repo (install the skill there, then run /testchimp connect-project). /testchimp connect-project takes " +
-  "an optional project name; without it the skill lists projects and shows a picker. An account with no project " +
-  "of its own (none, or only the sample project: isDemo, named .DemoProject): confirm a project name with the " +
-  "user and use create-project first; never create a project they did not ask for. Then install the skill if " +
-  "needed and run /testchimp connect-project. " +
+  "` in a coding agent once they agree; in a chat app with no repo, continue in a coding agent in the repo), " +
+  "then run /testchimp connect-project (name optional; without it the skill lists projects and shows a picker). " +
+  skillJustInstalledGuidance() +
+  " " +
+  bindWithoutSkillGuidance() +
+  " An account with no project of its own (none, or only the sample project: isDemo, named .DemoProject): " +
+  "confirm a project name with the user and use create-project first; never create a project they did not ask for. " +
+  "Then bind the repo as above. " +
   BINDING_RULES;

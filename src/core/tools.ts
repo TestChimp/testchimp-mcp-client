@@ -17,11 +17,11 @@ import { parseDateBoundToMillis, parseUtcDateBoundToMillis } from "./dates.js";
 import { buildAgentTraceabilityPayload, resolveToolchainVersions } from "./agentTraceability.js";
 import { persistWorkspaceCreds } from "../workspace/workspaceCredsFile.js";
 import {
+  applyCreateProjectNextStep,
   applyListProjectsNextStep,
   applyOnboardingNextStep,
   looksLikeBackendNoProjectError,
   noProjectBoundGuidance,
-  SKILL_INSTALL_COMMAND,
 } from "./setupGuidance.js";
 
 export interface ToolContext {
@@ -2232,7 +2232,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "OAuth connections: list the TestChimp projects the signed-in user belongs to ({projectId, projectName, " +
       "repoUrl?, isDemo?}) and setupUrl. Used by /testchimp connect-project to bind a repo to a project. " +
       "isDemo marks the built-in sample project, which is not a project for any repo. next_step says what to do " +
-      "or check next, including installing the testchimp skill and /testchimp connect-project: follow it. Needs no projectId.",
+      "or check next (skill, /testchimp connect-project, or bind without the skill): follow it. Needs no projectId.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => applyListProjectsNextStep(await postMcp("/api/mcp/list_my_projects", {})),
   },
@@ -2241,17 +2241,14 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     description:
       "OAuth connections, organisation admins: create a TestChimp project for a repo that has none. Call " +
       "list-projects first (isDemo entries do not count). If the account has no project of its own, confirm " +
-      "the project name with the user and use this tool; never create a project the user did not ask for. " +
-      "Returns {projectId, projectName, workspaceUrl, created, nextStep}; created is false when the user " +
-      "already had that project. No API key is returned: then " +
-      "(a) repo open and TestChimp skill installed: continue /testchimp connect-project. (b) repo open, skill " +
-      "missing: run `" +
-      SKILL_INSTALL_COMMAND +
-      "`, then run /testchimp connect-project. " +
-      "(c) no repo open (for example a chat app): ask the user to open the repo in a coding agent, install the " +
-      "skill if missing, and run /testchimp connect-project.",
+      "the name with the user and use this tool; never create a project they did not ask for. Follow nextStep: " +
+      "if the skill is available, /testchimp connect-project; if you just installed it and it is not loaded, " +
+      "tell the user to restart Claude Code (or reload skills) and paste the same request again; if you must " +
+      "proceed without the skill, write .testchimp/project.json and verify with get-eaas-config (no CLI, no " +
+      "testchimp login). Returns {projectId, projectName, workspaceUrl, created, nextStep}; created is false " +
+      "when the user already had that project.",
     inputSchema: S.createProjectInput,
-    execute: async (args, { postMcp }) => postMcp("/api/mcp/create_project", args),
+    execute: async (args, { postMcp }) => applyCreateProjectNextStep(await postMcp("/api/mcp/create_project", args)),
   },
   {
     kebab: "get-project-credentials",
