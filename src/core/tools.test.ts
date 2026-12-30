@@ -1825,6 +1825,27 @@ describe("create-project", () => {
   it("requires a project name", async () => {
     await assert.rejects(() => runTool("create-project", {}, { postMcp: async () => "{}" }));
   });
+
+  it("sets nextStep to write project.json and get-eaas-config", async () => {
+    const result = await runTool(
+      "create-project",
+      { projectName: "shop" },
+      {
+        postMcp: async () =>
+          JSON.stringify({
+            projectId: "p-new",
+            projectName: "shop",
+            created: true,
+            nextStep: "continue /testchimp connect-project",
+          }),
+      },
+    );
+    const parsed = JSON.parse(result) as { nextStep: string };
+    assert.match(parsed.nextStep, /"projectId": "p-new"/);
+    assert.match(parsed.nextStep, /get-eaas-config with projectId "p-new"/);
+    assert.match(parsed.nextStep, /restart Claude Code/);
+    assert.match(parsed.nextStep, /Do not use the CLI or testchimp login/);
+  });
 });
 
 describe("list-projects", () => {

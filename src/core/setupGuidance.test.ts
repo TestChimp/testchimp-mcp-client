@@ -2,38 +2,51 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { TestChimpHttpError } from "./client.js";
 import {
+  applyCreateProjectNextStep,
   applyListProjectsNextStep,
   applyOnboardingNextStep,
   BACKEND_NO_PROJECT_MARKER,
+  bindWithoutSkillGuidance,
+  createProjectNextStep,
   HOSTED_SERVER_INSTRUCTIONS,
   listProjectsNextStep,
   looksLikeBackendNoProjectError,
   noOwnProjectGuidance,
   noProjectBoundGuidance,
+  projectJsonContents,
   SKILL_INSTALL_COMMAND,
+  skillJustInstalledGuidance,
   skillThenConnectGuidance,
 } from "./setupGuidance.js";
 import { runTool } from "./tools.js";
 
+const allCopy = () => [
+  HOSTED_SERVER_INSTRUCTIONS,
+  skillThenConnectGuidance(),
+  skillThenConnectGuidance("Shop", "p1"),
+  noOwnProjectGuidance(),
+  noProjectBoundGuidance(),
+  bindWithoutSkillGuidance(),
+  bindWithoutSkillGuidance("p1"),
+  skillJustInstalledGuidance(),
+  createProjectNextStep("p1", "Shop"),
+  listProjectsNextStep([]),
+  listProjectsNextStep([{ projectId: "p1", projectName: "Shop" }]),
+  listProjectsNextStep([
+    { projectId: "p1", projectName: "Shop" },
+    { projectId: "p2", projectName: "Other" },
+  ]),
+];
+
 describe("setup guidance copy", () => {
   it("has no em dashes in user-facing strings", () => {
-    const texts = [
-      HOSTED_SERVER_INSTRUCTIONS,
-      skillThenConnectGuidance(),
-      skillThenConnectGuidance("Shop"),
-      noOwnProjectGuidance(),
-      noProjectBoundGuidance(),
-      listProjectsNextStep([]),
-      listProjectsNextStep(["Shop"]),
-      listProjectsNextStep(["Shop", "Other"]),
-    ];
-    for (const text of texts) {
+    for (const text of allCopy()) {
       assert.equal(text.includes("\u2014"), false, text);
       assert.equal(text.includes("\u2013"), false, text);
     }
   });
 
-  it("hosted instructions prefer skill install and connect-project over the web app", () => {
+  it("hosted instructions cover skill, restart, and bind without the skill", () => {
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /call list-projects and follow its next_step/);
     assert.match(HOSTED_SERVER_INSTRUCTIONS, new RegExp(SKILL_INSTALL_COMMAND.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /\/testchimp connect-project/);
@@ -41,23 +54,48 @@ describe("setup guidance copy", () => {
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /coding agent in the repo/);
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /create-project first/);
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /never create a project they did not ask for/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /restart Claude Code \(or reload skills\)/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /paste the same request again/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /schemaVersion": 1/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /get-eaas-config/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /Do not use the CLI or testchimp login/);
     assert.doesNotMatch(HOSTED_SERVER_INSTRUCTIONS, /preferably[\s\S]*web app/);
     assert.doesNotMatch(HOSTED_SERVER_INSTRUCTIONS, /finish setup in the TestChimp web app/);
   });
 
-  it("fills the project name only when there is exactly one own project", () => {
+  it("fills the project name and id only when there is exactly one own project", () => {
     const none = listProjectsNextStep([]);
     assert.match(none, /no project of its own/);
     assert.match(none, /create-project first/);
     assert.doesNotMatch(none, /connect-project "/);
+    assert.match(none, /"projectId": "<id>"/);
 
-    const one = listProjectsNextStep(["Shop"]);
+    const one = listProjectsNextStep([{ projectId: "p1", projectName: "Shop" }]);
     assert.match(one, /\/testchimp connect-project "Shop"/);
+    assert.match(one, /"projectId": "p1"/);
+    assert.match(one, /get-eaas-config with projectId "p1"/);
     assert.doesNotMatch(one, /no project of its own/);
 
-    const many = listProjectsNextStep(["Shop", "Other"]);
+    const many = listProjectsNextStep([
+      { projectId: "p1", projectName: "Shop" },
+      { projectId: "p2", projectName: "Other" },
+    ]);
     assert.match(many, /\/testchimp connect-project \(the project name is optional/);
     assert.doesNotMatch(many, /connect-project "/);
+    assert.match(many, /"projectId": "<id>"/);
+  });
+
+  it("project.json matches the skill schema", () => {
+    assert.equal(projectJsonContents("abc"), '{"schemaVersion": 1, "projectId": "abc"}');
+    assert.equal(projectJsonContents(), '{"schemaVersion": 1, "projectId": "<id>"}');
+  });
+
+  it("bind-without-skill path never sends Claude to the CLI", () => {
+    const text = bindWithoutSkillGuidance("p1");
+    assert.match(text, /Do not use the CLI or testchimp login/);
+    assert.doesNotMatch(text, /@testchimp\/cli/);
+    assert.doesNotMatch(text, /run testchimp login/);
+    assert.match(text, /get-eaas-config with projectId "p1"/);
   });
 });
 
@@ -79,6 +117,8 @@ describe("applyListProjectsNextStep", () => {
     assert.equal(parsed.projects.length, 2);
     assert.equal(parsed.setupUrl, "https://prod.testchimp.io/");
     assert.match(parsed.next_step, /\/testchimp connect-project "Shop"/);
+    assert.match(parsed.next_step, /"projectId": "p1"/);
+    assert.match(parsed.next_step, /restart Claude Code/);
     assert.doesNotMatch(parsed.next_step, /prod\.testchimp\.io\/create-project/);
   });
 
@@ -95,15 +135,52 @@ describe("applyListProjectsNextStep", () => {
   });
 });
 
+describe("applyCreateProjectNextStep", () => {
+  it("overwrites backend nextStep with bind guidance and the new project id", () => {
+    const raw = JSON.stringify({
+      projectId: "p-new",
+      projectName: "Shop",
+      workspaceUrl: "https://prod.testchimp.io/",
+      created: true,
+      nextStep: "continue /testchimp connect-project",
+    });
+    const parsed = JSON.parse(applyCreateProjectNextStep(raw)) as {
+      nextStep: string;
+      next_step: string;
+      projectId: string;
+      created: boolean;
+    };
+    assert.equal(parsed.projectId, "p-new");
+    assert.equal(parsed.created, true);
+    assert.match(parsed.nextStep, /\/testchimp connect-project "Shop"/);
+    assert.match(parsed.nextStep, /"projectId": "p-new"/);
+    assert.match(parsed.nextStep, /get-eaas-config with projectId "p-new"/);
+    assert.match(parsed.nextStep, /restart Claude Code \(or reload skills\)/);
+    assert.match(parsed.nextStep, /Do not use the CLI or testchimp login/);
+    assert.doesNotMatch(parsed.nextStep, /@testchimp\/cli/);
+    assert.equal(parsed.next_step, parsed.nextStep);
+  });
+
+  it("leaves non-JSON unchanged", () => {
+    assert.equal(applyCreateProjectNextStep("not-json"), "not-json");
+  });
+});
+
 describe("applyOnboardingNextStep", () => {
   it("adds next_step when nextStepCommand is connect-project", () => {
     const parsed = JSON.parse(
       applyOnboardingNextStep(
-        JSON.stringify({ nextStepCommand: "/testchimp connect-project", projectName: "Shop", visible: true }),
+        JSON.stringify({
+          nextStepCommand: "/testchimp connect-project",
+          projectName: "Shop",
+          projectId: "p1",
+          visible: true,
+        }),
       ),
     ) as { next_step: string; nextStepCommand: string };
     assert.equal(parsed.nextStepCommand, "/testchimp connect-project");
     assert.match(parsed.next_step, /\/testchimp connect-project "Shop"/);
+    assert.match(parsed.next_step, /"projectId": "p1"/);
     assert.match(parsed.next_step, new RegExp(SKILL_INSTALL_COMMAND.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
   });
 
@@ -149,6 +226,7 @@ describe("no-project 400 rewrite", () => {
         assert.match(err.message, /npx skills add testchimphq\/testchimp-skills/);
         assert.match(err.message, /\/testchimp connect-project/);
         assert.match(err.message, /create-project first/);
+        assert.match(err.message, /restart Claude Code/);
         assert.doesNotMatch(err.message, /Send TestChimp-Project-Id/);
         return true;
       },
