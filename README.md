@@ -215,3 +215,10 @@ The npm package **`testchimp-mcp-client`** is superseded by **`@testchimp/cli`**
 ## License
 
 MIT
+
+<a href="https://jsonry.com/s/io.testchimp/qa?ref=widget">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://jsonry.com/widget/io.testchimp/qa.svg?theme=dark">
+    <img src="https://jsonry.com/widget/io.testchimp/qa.svg?theme=light" alt="TestChimp on Jsonry" width="440" height="188">
+  </picture>
+</a>
