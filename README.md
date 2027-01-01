@@ -196,7 +196,7 @@ Pairings are single use and expire after 10 minutes. The bot only ever sees the 
 testchimp mcp --http [--port 8080] [--host 0.0.0.0]
 ```
 
-Stateless Streamable HTTP at `POST /mcp`. Every request must carry `Authorization: Bearer <OAuth access token>`; the caller's token is forwarded to TestChimp for each tool call, and the server's own `TESTCHIMP_API_KEY` / `TESTCHIMP_OAUTH_TOKEN` / `TESTCHIMP_BOT_ID` are never used. Requests without a bearer get `401` with `WWW-Authenticate: Bearer resource_metadata="…"`. Other endpoints: `GET /.well-known/oauth-protected-resource` (RFC 9728 metadata), `GET /healthz`. Request bodies are capped at 1 MB.
+Stateless Streamable HTTP at `POST /mcp`. Every request must carry `Authorization: Bearer <OAuth access token>`; the caller's token is forwarded to TestChimp for each tool call, and the server's own `TESTCHIMP_API_KEY` / `TESTCHIMP_OAUTH_TOKEN` / `TESTCHIMP_BOT_ID` are never used. Requests without a bearer get `401` with `WWW-Authenticate: Bearer resource_metadata="…"`. Other endpoints: `GET /.well-known/oauth-protected-resource` (RFC 9728 metadata), `GET /.well-known/openai-apps-challenge` (OpenAI plugin directory domain verification; 404 until `OPENAI_APPS_CHALLENGE_TOKEN` is set), `GET /healthz`. Request bodies are capped at 1 MB.
 
 **Per-project URLs.** `POST /mcp?projectId=<id>` scopes every tool call to that project: it is sent as `TestChimp-Project-Id`, and TestChimp checks that the token's user is a member (an explicit `projectApiKey` argument still wins). Commit one URL per repo (e.g. `{"url": "https://mcp.testchimp.io/mcp?projectId=<id>"}`); the same sign-in works for every project. The 401 challenge and the protected-resource metadata echo the query, so the advertised `resource` matches the configured URL. Plain `/mcp` keeps using the project picked on the consent page. Hosted / plugin agents persist the runner key by calling `get-project-credentials` and writing `<repo>/.testchimp/mcp.json` with a file-write tool (see [Workspace folder mapping](#workspace-folder-mapping)). Local stdio MCP can call `save-workspace-creds`.
 
@@ -207,6 +207,14 @@ Stateless Streamable HTTP at `POST /mcp`. Every request must carry `Authorizatio
 | `TESTCHIMP_OAUTH_ISSUER` | Authorization server advertised in the metadata (default: `TESTCHIMP_BACKEND_URL`). |
 | `TESTCHIMP_BACKEND_URL` / `TESTCHIMP_INGRESS_URL` | Upstream TestChimp services. |
 | `TESTCHIMP_PUBLIC_BACKEND_URL` / `TESTCHIMP_PUBLIC_INGRESS_URL` | Hosts returned by `get-project-credentials` for local runners when the upstream URLs are internal (default: the upstream URLs; ingress is derived for `featureservice[-env].testchimp.io`). |
+| `OPENAI_APPS_CHALLENGE_TOKEN` | OpenAI plugin directory domain-verification token. When set, `GET /.well-known/openai-apps-challenge` returns it as `text/plain` (exact token, no JSON, no trailing newline). Unset or blank keeps today's 404. No auth. Do not commit the value. |
+
+**Production (`https://mcp.testchimp.io`).** Set `OPENAI_APPS_CHALLENGE_TOKEN` on Cloud Run service `tc-mcp-prod` (GCP project `testchimp`, region `us-west4`), the same service that already has `TESTCHIMP_MCP_PUBLIC_URL`. That service is deployed by `TestChimp/Aware` `deploy/saas/cloudrun/setup-tc-mcp.sh prod`, which currently uses `--set-env-vars` and replaces the whole env set. After you have the portal token:
+
+1. `gcloud run services update tc-mcp-prod --project=testchimp --region=us-west4 --update-env-vars OPENAI_APPS_CHALLENGE_TOKEN=<token-from-openai-portal>`
+2. Add the same variable to `ENV_VARS` in `setup-tc-mcp.sh` (read it from the deploy environment or Secret Manager; do not hardcode it in git) so the next `setup-tc-mcp.sh prod` run does not wipe it.
+
+OpenAI fetches `https://mcp.testchimp.io/.well-known/openai-apps-challenge`. Paths on the MCP URL are ignored; the token must be at the host root `/.well-known/` path. Redeploy or update the env, then confirm with `curl -sS https://mcp.testchimp.io/.well-known/openai-apps-challenge`.
 
 The repository `Dockerfile` builds an image that runs `testchimp mcp --http` as a non-root user (Cloud Run ready):
 

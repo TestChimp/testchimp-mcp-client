@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Hosted MCP: `GET /.well-known/openai-apps-challenge` serves the OpenAI plugin directory domain-verification token from `OPENAI_APPS_CHALLENGE_TOKEN` (`text/plain`, exact body). Unset or blank keeps 404.
+
 ## 2.11.0
 
 ### Added

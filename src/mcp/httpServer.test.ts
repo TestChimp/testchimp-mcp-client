@@ -47,6 +47,56 @@ describe("remote MCP over HTTP", () => {
     assert.equal(res.status, 200);
   });
 
+  describe("OpenAI apps domain-verification challenge", () => {
+    it("returns 404 JSON when OPENAI_APPS_CHALLENGE_TOKEN is unset", async () => {
+      delete process.env.OPENAI_APPS_CHALLENGE_TOKEN;
+      const res = await originalFetch(`${baseUrl}/.well-known/openai-apps-challenge`);
+      assert.equal(res.status, 404);
+      assert.match(res.headers.get("content-type") ?? "", /application\/json/);
+      assert.deepEqual(await res.json(), { error: "Not found" });
+    });
+
+    it("returns 404 JSON when OPENAI_APPS_CHALLENGE_TOKEN is blank", async () => {
+      process.env.OPENAI_APPS_CHALLENGE_TOKEN = "  \n";
+      const res = await originalFetch(`${baseUrl}/.well-known/openai-apps-challenge`);
+      assert.equal(res.status, 404);
+      assert.deepEqual(await res.json(), { error: "Not found" });
+    });
+
+    it("serves the exact token as text/plain with no trailing newline and no auth", async () => {
+      const token = "a1b2c3d4-e5f6-7890-abcd-ef1234567890";
+      process.env.OPENAI_APPS_CHALLENGE_TOKEN = `  ${token}  `;
+      const res = await originalFetch(`${baseUrl}/.well-known/openai-apps-challenge`);
+      assert.equal(res.status, 200);
+      assert.equal(res.headers.get("content-type"), "text/plain");
+      const body = Buffer.from(await res.arrayBuffer());
+      assert.equal(body.toString("utf8"), token);
+      assert.equal(body.includes(0x0a), false);
+      assert.equal(res.headers.get("content-length"), String(Buffer.byteLength(token)));
+    });
+
+    it("rejects non-GET methods once the token is set", async () => {
+      process.env.OPENAI_APPS_CHALLENGE_TOKEN = "challenge-token";
+      const res = await originalFetch(`${baseUrl}/.well-known/openai-apps-challenge`, { method: "POST" });
+      assert.equal(res.status, 405);
+      assert.equal(res.headers.get("allow"), "GET");
+    });
+
+    it("does not change OAuth discovery when the challenge token is set", async () => {
+      process.env.OPENAI_APPS_CHALLENGE_TOKEN = "challenge-token";
+      process.env.TESTCHIMP_MCP_PUBLIC_URL = "https://mcp.example.com";
+      const meta = await originalFetch(`${baseUrl}/.well-known/oauth-protected-resource`);
+      assert.equal(meta.status, 200);
+      assert.equal(((await meta.json()) as { resource: string }).resource, "https://mcp.example.com/mcp");
+      const mcp = await originalFetch(`${baseUrl}/mcp`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      });
+      assert.equal(mcp.status, 401);
+    });
+  });
+
   it("serves the SEP-2127 MCP Server Card without auth", async () => {
     process.env.TESTCHIMP_MCP_PUBLIC_URL = "https://mcp.example.com";
     const res = await originalFetch(`${baseUrl}/mcp/server-card`, {
