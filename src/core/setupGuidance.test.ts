@@ -7,6 +7,7 @@ import {
   applyOnboardingNextStep,
   BACKEND_NO_PROJECT_MARKER,
   bindWithoutSkillGuidance,
+  CHAT_ONLY_PROJECT_ID_GUIDANCE,
   createProjectNextStep,
   HOSTED_SERVER_INSTRUCTIONS,
   listProjectsNextStep,
@@ -22,6 +23,7 @@ import { runTool } from "./tools.js";
 
 const allCopy = () => [
   HOSTED_SERVER_INSTRUCTIONS,
+  CHAT_ONLY_PROJECT_ID_GUIDANCE,
   skillThenConnectGuidance(),
   skillThenConnectGuidance("Shop", "p1"),
   noOwnProjectGuidance(),
@@ -50,8 +52,12 @@ describe("setup guidance copy", () => {
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /call list-projects and follow its next_step/);
     assert.match(HOSTED_SERVER_INSTRUCTIONS, new RegExp(SKILL_INSTALL_COMMAND.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /\/testchimp connect-project/);
-    assert.match(HOSTED_SERVER_INSTRUCTIONS, /chat app with no repo/);
-    assert.match(HOSTED_SERVER_INSTRUCTIONS, /coding agent in the repo/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /chat-only context/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /empty folder/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /Do not write \.testchimp\/project\.json/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /only for repository workflows/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /coding agent once they agree/);
+    assert.match(HOSTED_SERVER_INSTRUCTIONS, /If you must proceed without the skill in a repository/);
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /create-project first/);
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /never create a project they did not ask for/);
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /restart Claude Code \(or reload skills\)/);
@@ -61,6 +67,8 @@ describe("setup guidance copy", () => {
     assert.match(HOSTED_SERVER_INSTRUCTIONS, /Do not use the CLI or testchimp login/);
     assert.doesNotMatch(HOSTED_SERVER_INSTRUCTIONS, /preferably[\s\S]*web app/);
     assert.doesNotMatch(HOSTED_SERVER_INSTRUCTIONS, /finish setup in the TestChimp web app/);
+    assert.doesNotMatch(HOSTED_SERVER_INSTRUCTIONS, /continue in a coding agent in the repo/);
+    assert.doesNotMatch(HOSTED_SERVER_INSTRUCTIONS, /ask the user to continue setup in a coding/);
   });
 
   it("fills the project name and id only when there is exactly one own project", () => {
@@ -73,8 +81,14 @@ describe("setup guidance copy", () => {
     const one = listProjectsNextStep([{ projectId: "p1", projectName: "Shop" }]);
     assert.match(one, /\/testchimp connect-project "Shop"/);
     assert.match(one, /"projectId": "p1"/);
+    assert.match(one, /use projectId "p1"/);
+    assert.match(one, /chat-only context/);
+    assert.match(one, /Do not write \.testchimp\/project\.json/);
+    assert.match(one, /only for repository workflows/);
     assert.match(one, /get-eaas-config with projectId "p1"/);
+    assert.match(one, /If you must proceed without the skill in a repository/);
     assert.doesNotMatch(one, /no project of its own/);
+    assert.doesNotMatch(one, /ask the user to continue setup in a coding/);
 
     const many = listProjectsNextStep([
       { projectId: "p1", projectName: "Shop" },
@@ -83,6 +97,20 @@ describe("setup guidance copy", () => {
     assert.match(many, /\/testchimp connect-project \(the project name is optional/);
     assert.doesNotMatch(many, /connect-project "/);
     assert.match(many, /"projectId": "<id>"/);
+    assert.match(many, /several own projects, pick the matching projectId/);
+    assert.match(many, /chat-only context/);
+  });
+
+  it("chat-only guidance tells the agent to pass projectId and skip the repo file", () => {
+    assert.match(CHAT_ONLY_PROJECT_ID_GUIDANCE, /ChatGPT/);
+    assert.match(CHAT_ONLY_PROJECT_ID_GUIDANCE, /empty folder/);
+    assert.match(CHAT_ONLY_PROJECT_ID_GUIDANCE, /pass projectId from list-projects/);
+    assert.match(CHAT_ONLY_PROJECT_ID_GUIDANCE, /do not refuse tools/);
+    assert.match(CHAT_ONLY_PROJECT_ID_GUIDANCE, /only for repository workflows/);
+    assert.match(noProjectBoundGuidance(), /This tool needs a TestChimp projectId/);
+    assert.match(noProjectBoundGuidance(), /In a repository, bind via \.testchimp\/project\.json/);
+    assert.match(skillThenConnectGuidance(), /chat-only context/);
+    assert.match(skillThenConnectGuidance(), /If you must proceed without the skill in a repository/);
   });
 
   it("project.json matches the skill schema", () => {
@@ -118,6 +146,9 @@ describe("applyListProjectsNextStep", () => {
     assert.equal(parsed.setupUrl, "https://prod.testchimp.io/");
     assert.match(parsed.next_step, /\/testchimp connect-project "Shop"/);
     assert.match(parsed.next_step, /"projectId": "p1"/);
+    assert.match(parsed.next_step, /use projectId "p1"/);
+    assert.match(parsed.next_step, /chat-only context/);
+    assert.match(parsed.next_step, /Do not write \.testchimp\/project\.json/);
     assert.match(parsed.next_step, /restart Claude Code/);
     assert.doesNotMatch(parsed.next_step, /prod\.testchimp\.io\/create-project/);
   });
@@ -154,6 +185,8 @@ describe("applyCreateProjectNextStep", () => {
     assert.equal(parsed.created, true);
     assert.match(parsed.nextStep, /\/testchimp connect-project "Shop"/);
     assert.match(parsed.nextStep, /"projectId": "p-new"/);
+    assert.match(parsed.nextStep, /chat-only context/);
+    assert.match(parsed.nextStep, /Do not write \.testchimp\/project\.json/);
     assert.match(parsed.nextStep, /get-eaas-config with projectId "p-new"/);
     assert.match(parsed.nextStep, /restart Claude Code \(or reload skills\)/);
     assert.match(parsed.nextStep, /Do not use the CLI or testchimp login/);
@@ -227,6 +260,8 @@ describe("no-project 400 rewrite", () => {
         assert.match(err.message, /\/testchimp connect-project/);
         assert.match(err.message, /create-project first/);
         assert.match(err.message, /restart Claude Code/);
+        assert.match(err.message, /chat-only context/);
+        assert.match(err.message, /This tool needs a TestChimp projectId/);
         assert.doesNotMatch(err.message, /Send TestChimp-Project-Id/);
         return true;
       },

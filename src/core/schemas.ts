@@ -9,6 +9,21 @@ export const scopeSchema = z
 
 const executionPlatformSchema = z.enum(["web", "ios", "android"]);
 
+/**
+ * Values advertised on get-requirement-coverage. The first three are the filter vocabulary
+ * (draft, ready, blocked). archived, suggested, in progress, and done still work as explicit
+ * allowlist values; unknown strings such as approved still parse so the server can return 400.
+ */
+export const SCENARIO_LIFECYCLE_STATUS_VALUES = [
+  "draft",
+  "ready",
+  "blocked",
+  "archived",
+  "suggested",
+  "in progress",
+  "done",
+] as const;
+
 const requirementCoverageRecordTypeSchema = z.enum([
   "smart_test",
   "manual",
@@ -46,8 +61,17 @@ export const listCoverageInput = z.object({
    * or CLI-friendly aliases ("smart_test", "manual", "perf_test").
    */
   recordTypes: z.array(requirementCoverageRecordTypeSchema).optional(),
-  /** Allowlist of scenario lifecycle statuses (e.g. ["ready"] or ["draft","ready"]). Empty/omit = no status filter. */
-  scenarioLifecycleStatuses: z.array(z.string().min(1)).optional(),
+  /**
+   * Allowlist of scenario lifecycle statuses. JSON schema lists draft, ready, blocked plus
+   * archived, suggested, in progress, done. Parse stays a free string so those extra values
+   * (and unknowns such as approved) still reach the server; invalid values return a 400.
+   */
+  scenarioLifecycleStatuses: z
+    .array(z.union([z.enum(SCENARIO_LIFECYCLE_STATUS_VALUES), z.string().min(1)]))
+    .optional()
+    .describe(
+      "Allowlist of scenario lifecycle statuses. Valid: draft, ready, blocked. Also archived, suggested, in progress, done. Invalid values such as approved return a 400 listing valid statuses. Empty/omit = no status filter.",
+    ),
   /** When set (>0), truncate rankedScenarios to top N after filter+rank (server clamps to 200). */
   limit: z.number().int().positive().max(200).optional(),
   /** Rank by scenario priority high > medium > low > unset. */

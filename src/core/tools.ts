@@ -356,7 +356,10 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "For top-N gap recommendations: set scenarioLifecycleStatuses, considerScenarioPriority / considerSemanticCoverage, and limit; " +
       "prefer response rankedScenarios (gaps only; archived and suggested scenarios are left out unless listed in " +
       "scenarioLifecycleStatuses). Ranked/limit mode includes non-covered plan scenarios even when no SmartTests are linked " +
-      "(folderPath plans or plans/stories|scenarios). Server excludes verification_strategy=manual by default (autoVerificationOnly).",
+      "(folderPath plans or plans/stories|scenarios). Server excludes verification_strategy=manual by default (autoVerificationOnly). " +
+      "Stories with no scenarios are returned as uncovered when includeNonCoveredUserStories is true, including when " +
+      "includeNonCoveredTestScenarios is also true. scenarioLifecycleStatuses filters scenarios to draft, ready, or blocked " +
+      "(invalid values such as approved return a 400 listing valid statuses).",
     inputSchema: S.listCoverageInput,
     execute: async (args, { postMcp }) => {
       const json = await postMcp("/api/mcp/list_requirement_coverage", listCoverageBody(args as z.infer<typeof S.listCoverageInput>));
@@ -389,10 +392,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
   {
     kebab: "get-execution-history",
     description:
-      "Fetch SmartTest execution history for a testId (top 5 recent runs), an optional platform-rooted folder/file scope, or a scenario when scenarioId is set. " +
-      "Prefer testId when you have it from fetch-execution-report. Typically omit environment to avoid env scoping. " +
-      "Use branchName and scope.filePaths as for coverage. Optional platform (web|ios|android) and dimensionFilters narrow results. " +
-      "Set aggregate=true for suite timing stats (testCount, timedTestCount, sumSuccessMeanSecs, slowTestCount) instead of per-test history.",
+      "Fetch SmartTest execution history. With no testId, scenarioId, or scope (folderPath/fileIds/filePaths), returns project-wide history, including recent failures, respecting branch, environment, release, timeWindow, dimensionFilters/platform, aggregate, and limit. With a scope, limits to tests in that folder or file selection. Prefer testId when you have it from fetch-execution-report. testId returns recent runs for one test; scenarioId returns runs of tests linked to that scenario. Typically omit environment to avoid env scoping. Use branchName and scope.filePaths as for coverage. Optional platform (web|ios|android) and dimensionFilters narrow results. Set aggregate=true for suite timing stats instead of per-test history.",
     inputSchema: S.listExecutionInput,
     execute: async (args, { postMcp }) => {
       const json = await postMcp("/api/mcp/list_execution_history", listExecutionBody(args as z.infer<typeof S.listExecutionInput>));
@@ -2232,7 +2232,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "OAuth connections: list the TestChimp projects the signed-in user belongs to ({projectId, projectName, " +
       "repoUrl?, isDemo?}) and setupUrl. Used by /testchimp connect-project to bind a repo to a project. " +
       "isDemo marks the built-in sample project, which is not a project for any repo. next_step says what to do " +
-      "or check next (skill, /testchimp connect-project, or bind without the skill): follow it. Needs no projectId.",
+      "or check next: in chat-only (no repository), pass projectId from this list and proceed (project.json steps " +
+      "are only for repository workflows); in a repo, skill, /testchimp connect-project, or bind without the skill. " +
+      "Needs no projectId.",
     inputSchema: S.emptyInput,
     execute: async (_args, { postMcp }) => applyListProjectsNextStep(await postMcp("/api/mcp/list_my_projects", {})),
   },
@@ -2244,8 +2246,9 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       "the name with the user and use this tool; never create a project they did not ask for. Follow nextStep: " +
       "if the skill is available, /testchimp connect-project; if you just installed it and it is not loaded, " +
       "tell the user to restart Claude Code (or reload skills) and paste the same request again; if you must " +
-      "proceed without the skill, write .testchimp/project.json and verify with get-eaas-config (no CLI, no " +
-      "testchimp login). Returns {projectId, projectName, workspaceUrl, created, nextStep}; created is false " +
+      "proceed without the skill in a repository, write .testchimp/project.json and verify with get-eaas-config " +
+      "(no CLI, no testchimp login). In chat-only, skip the file and pass the returned projectId on later calls. " +
+      "Returns {projectId, projectName, workspaceUrl, created, nextStep}; created is false " +
       "when the user already had that project.",
     inputSchema: S.createProjectInput,
     execute: async (args, { postMcp }) => applyCreateProjectNextStep(await postMcp("/api/mcp/create_project", args)),

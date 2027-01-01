@@ -6,6 +6,13 @@
 
 - Hosted MCP: `GET /.well-known/openai-apps-challenge` serves the OpenAI plugin directory domain-verification token from `OPENAI_APPS_CHALLENGE_TOKEN` (`text/plain`, exact body). Unset or blank keeps 404.
 
+### Changed
+
+- `get-execution-history`: the description now says that omitting `testId`, `scenarioId`, and scope returns project-wide history (including recent failures), matching backend PR TestChimp/Aware#653.
+- `get-requirement-coverage`: the description now says stories with no scenarios are uncovered when `includeNonCoveredUserStories` is true (including when `includeNonCoveredTestScenarios` is also true), and that `scenarioLifecycleStatuses` filters to draft, ready, or blocked (invalid values such as `approved` return a 400 listing valid statuses). The parameter schema lists those values plus archived, suggested, in progress, and done; unknown strings still parse so the server can return 400.
+- Hosted `instructions`, `list-projects` `next_step`, `create-project` `nextStep`, and the no-project 400: in chat-only contexts (ChatGPT, Codex in an empty folder, no repository) pass `projectId` from `list-projects` and proceed; do not write `.testchimp/project.json`. That file remains required for repository workflows (skill, `/testchimp connect-project`, or bind without the skill).
+- Listed-tool JSON size ceilings: stdio 153000 → 154000, hosted 198000 → 201000, for the longer read-tool descriptions and advertised `scenarioLifecycleStatuses` values (no new listed tool).
+
 ## 2.11.0
 
 ### Added

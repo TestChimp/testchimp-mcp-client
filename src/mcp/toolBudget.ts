@@ -14,12 +14,14 @@ export const MAX_LISTED_TOOLS_HOSTED = 106;
 
 /**
  * Max JSON character length of the hosted tools/list payload (array of tool descriptors).
- * Recorded at 2.11.0 with TrueCoverage old names still listed (197575); small headroom for schema churn.
+ * Recorded at 2.11.0 with TrueCoverage old names still listed (197575). Raised for companion
+ * description/schema updates to get-execution-history, get-requirement-coverage, and chat-only
+ * projectId hints (measured 199752).
  */
-export const MAX_HOSTED_TOOL_LIST_CHARS = 198000;
+export const MAX_HOSTED_TOOL_LIST_CHARS = 201000;
 
-/** Max JSON character length of the stdio tools/list payload (measured 152066 at 2.11.0). */
-export const MAX_STDIO_TOOL_LIST_CHARS = 153000;
+/** Max JSON character length of the stdio tools/list payload (measured 153077 after read-tool description updates). */
+export const MAX_STDIO_TOOL_LIST_CHARS = 154000;
 
 export interface ToolBudgetSnapshot {
   registered: number;
