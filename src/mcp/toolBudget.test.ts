@@ -55,6 +55,7 @@ describe("tool budget and unlisted tools", () => {
 
   it("shortens hosted binding descriptions and keeps prefer-projectId / never-print-key", () => {
     assert.match(BINDING_ARGS.projectId.description ?? "", /Prefer projectId/);
+    assert.match(BINDING_ARGS.projectId.description ?? "", /list-projects in chat-only/);
     assert.match(BINDING_ARGS.projectApiKey.description ?? "", /Prefer projectId/);
     assert.match(BINDING_ARGS.projectApiKey.description ?? "", /Never print/);
     assert.ok((BINDING_ARGS.projectId.description ?? "").length < 120);

@@ -10,6 +10,7 @@ import {
   ASK_ABOUT_TESTCHIMP_QUESTION_MAX,
   PROJECT_INIT_STATUS_INPUT_KEYS,
   projectInitStatusFieldsSchema,
+  SCENARIO_LIFECYCLE_STATUS_VALUES,
 } from "./schemas.js";
 import { getToolDefinition, parseProjectCredentialsJson, runTool, TOOL_DEFINITIONS } from "./tools.js";
 import { buildCliProgram } from "../cli/program.js";
@@ -441,10 +442,87 @@ describe("MCP API 2.0 consolidations", () => {
       path: "/api/mcp/list_execution_history",
       body: { testId: "t1", aggregate: true },
     });
+    assert.deepEqual((await capture("get-execution-history", {})).request, {
+      path: "/api/mcp/list_execution_history",
+      body: {},
+    });
     assert.deepEqual((await capture("list-perf-runs", { runId: "01ABC", includeRaw: true })).request, {
       path: "/api/mcp/list_perf_runs",
       body: { runId: "01ABC", includeRaw: true },
     });
+  });
+
+  it("describes project-wide execution history and uncovered empty stories", () => {
+    assert.match(
+      getToolDefinition("get-execution-history")?.description ?? "",
+      /With no testId, scenarioId, or scope \(folderPath\/fileIds\/filePaths\), returns project-wide history/,
+    );
+    assert.match(getToolDefinition("get-execution-history")?.description ?? "", /including recent failures/);
+    assert.match(
+      getToolDefinition("get-requirement-coverage")?.description ?? "",
+      /Stories with no scenarios are returned as uncovered when includeNonCoveredUserStories is true/,
+    );
+    assert.match(
+      getToolDefinition("get-requirement-coverage")?.description ?? "",
+      /including when includeNonCoveredTestScenarios is also true/,
+    );
+    assert.match(
+      getToolDefinition("get-requirement-coverage")?.description ?? "",
+      /invalid values such as approved return a 400 listing valid statuses/,
+    );
+  });
+
+  it("advertises scenarioLifecycleStatuses values without rejecting extra allowlist strings", async () => {
+    const advertised = getToolDefinition("get-requirement-coverage")!.inputSchema.toJSONSchema({ io: "input" }) as {
+      properties?: {
+        scenarioLifecycleStatuses?: {
+          items?: { anyOf?: Array<{ enum?: string[]; type?: string }>; enum?: string[] };
+          description?: string;
+        };
+      };
+    };
+    const items = advertised.properties?.scenarioLifecycleStatuses?.items;
+    const listed = [
+      ...(items?.enum ?? []),
+      ...((items?.anyOf ?? []).flatMap((s) => s.enum ?? [])),
+    ];
+    for (const value of ["draft", "ready", "blocked"]) {
+      assert.ok(listed.includes(value), `schema should list ${value}`);
+    }
+    assert.deepEqual([...SCENARIO_LIFECYCLE_STATUS_VALUES], [
+      "draft",
+      "ready",
+      "blocked",
+      "archived",
+      "suggested",
+      "in progress",
+      "done",
+    ]);
+    assert.match(
+      advertised.properties?.scenarioLifecycleStatuses?.description ?? "",
+      /draft, ready, blocked/,
+    );
+
+    const extras = ["archived", "suggested", "in progress", "done", "approved"];
+    assert.deepEqual(
+      (await capture("get-requirement-coverage", { scenarioLifecycleStatuses: extras })).request,
+      {
+        path: "/api/mcp/list_requirement_coverage",
+        body: { scenarioLifecycleStatuses: extras },
+      },
+    );
+    assert.deepEqual(
+      (
+        await capture("get-requirement-coverage", {
+          includeNonCoveredUserStories: true,
+          includeNonCoveredTestScenarios: true,
+        })
+      ).request,
+      {
+        path: "/api/mcp/list_requirement_coverage",
+        body: { includeNonCoveredUserStories: true, includeNonCoveredTestScenarios: true },
+      },
+    );
   });
 
   it("maps pathway coverage tools", async () => {
@@ -1843,6 +1921,9 @@ describe("create-project", () => {
     const parsed = JSON.parse(result) as { nextStep: string };
     assert.match(parsed.nextStep, /"projectId": "p-new"/);
     assert.match(parsed.nextStep, /get-eaas-config with projectId "p-new"/);
+    assert.match(parsed.nextStep, /chat-only context/);
+    assert.match(parsed.nextStep, /Do not write \.testchimp\/project\.json/);
+    assert.match(parsed.nextStep, /If you must proceed without the skill in a repository/);
     assert.match(parsed.nextStep, /restart Claude Code/);
     assert.match(parsed.nextStep, /Do not use the CLI or testchimp login/);
   });
@@ -1874,6 +1955,10 @@ describe("list-projects", () => {
     const parsed = JSON.parse(result) as { next_step: string; projects: unknown[] };
     assert.equal(parsed.projects.length, 2);
     assert.match(parsed.next_step, /\/testchimp connect-project \(the project name is optional/);
+    assert.match(parsed.next_step, /chat-only context/);
+    assert.match(parsed.next_step, /Do not write \.testchimp\/project\.json/);
+    assert.match(parsed.next_step, /only for repository workflows/);
+    assert.match(getToolDefinition("list-projects")?.description ?? "", /in chat-only \(no repository\)/);
     assert.doesNotMatch(parsed.next_step, /prod\.testchimp\.io/);
   });
 });

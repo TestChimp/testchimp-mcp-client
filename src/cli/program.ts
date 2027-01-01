@@ -400,7 +400,10 @@ export function buildCliProgram(): Command {
     .option("--include-manual", "include manual session coverage in addition to automated SmartTests")
     .option("--include-perf", "include PERF_TEST journey coverage in addition to automated SmartTests")
     .option("--manual-only", "manual-only coverage (no automated)")
-    .option("--lifecycle-statuses <csv>", "scenario lifecycle allowlist (e.g. ready or draft,ready)")
+    .option(
+      "--lifecycle-statuses <csv>",
+      "scenario lifecycle allowlist: draft, ready, blocked (also archived, suggested, in progress, done); invalid values such as approved return 400",
+    )
     .option("--limit <n>", "top N gaps after filter+rank into rankedScenarios (max 200)", (v) => parseInt(v, 10))
     .option("--consider-scenario-priority", "rank by scenario priority high→medium→low→unset")
     .option("--consider-semantic-coverage", "reserved ranking signal (accepted; no server effect yet)")

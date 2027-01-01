@@ -45,7 +45,7 @@ export const BINDING_ARGS = {
     .min(1)
     .max(64)
     .optional()
-    .describe("Prefer projectId from .testchimp/project.json (not a secret). See server instructions."),
+    .describe("Prefer projectId from .testchimp/project.json, or from list-projects in chat-only (not a secret)."),
   projectApiKey: z
     .string()
     .trim()

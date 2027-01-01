@@ -37,8 +37,17 @@ export function skillJustInstalledGuidance(): string {
 }
 
 /**
+ * Chat-only (ChatGPT, Codex in an empty folder): pass projectId; do not write the repo file.
+ * Repo workflow guidance is unchanged and lives in bindWithoutSkillGuidance / skillThenConnectGuidance.
+ */
+export const CHAT_ONLY_PROJECT_ID_GUIDANCE =
+  "In a chat-only context (ChatGPT, Codex in an empty folder, or any session with no repository), " +
+  "pass projectId from list-projects on every project-scoped tool call and proceed. Do not write " +
+  ".testchimp/project.json and do not refuse tools: that file is only for repository workflows.";
+
+/**
  * Bind the repo without the skill: write project.json, commit, get-eaas-config.
- * Never CLI or testchimp login (MCP is already authenticated).
+ * Never CLI or testchimp login (MCP is already authenticated). Repo workflows only.
  */
 export function bindWithoutSkillGuidance(projectId?: string): string {
   const id = projectId?.trim();
@@ -47,7 +56,7 @@ export function bindWithoutSkillGuidance(projectId?: string): string {
     ? `Then call get-eaas-config with projectId "${id}".`
     : "Then call get-eaas-config with that projectId.";
   return (
-    "If you must proceed without the skill, write .testchimp/project.json at the repo root as 2-space JSON " +
+    "If you must proceed without the skill in a repository, write .testchimp/project.json at the repo root as 2-space JSON " +
     `with a trailing newline ${json}. Tell the user to commit it. ${verify} ` +
     "Do not use the CLI or testchimp login; MCP is already authenticated."
   );
@@ -55,7 +64,7 @@ export function bindWithoutSkillGuidance(projectId?: string): string {
 
 /**
  * Skill install, connect-project, restart if the skill is not loaded, else bind without it.
- * Chat apps have no repo: setup continues in a coding agent in the repo.
+ * Chat-only sessions pass projectId and skip the repo file; repository workflows still bind.
  */
 export function skillThenConnectGuidance(projectName?: string, projectId?: string): string {
   const connect = connectProjectCommand(projectName);
@@ -65,8 +74,9 @@ export function skillThenConnectGuidance(projectName?: string, projectId?: strin
   return (
     "If the TestChimp skill is not among your available skills, in a coding agent offer to run `" +
     SKILL_INSTALL_COMMAND +
-    "` and run it once they agree. In a chat app with no repo, ask the user to continue setup in a coding " +
-    "agent in the repo. " +
+    "` and run it once they agree. " +
+    CHAT_ONLY_PROJECT_ID_GUIDANCE +
+    " " +
     thenConnect +
     " " +
     skillJustInstalledGuidance() +
@@ -87,8 +97,13 @@ export function noOwnProjectGuidance(): string {
 export function listProjectsNextStep(ownProjects: OwnProject[]): string {
   if (ownProjects.length === 0) return noOwnProjectGuidance();
   const only = ownProjects.length === 1 ? ownProjects[0] : undefined;
+  const chatId = only?.projectId
+    ? ` When this list has one own project, use projectId "${only.projectId}".`
+    : " When this list has several own projects, pick the matching projectId (confirm the name if needed).";
   return (
-    "Before project-scoped work, if this repo has no .testchimp/project.json (older repos still use " +
+    CHAT_ONLY_PROJECT_ID_GUIDANCE +
+    chatId +
+    " Before project-scoped work in a repository, if this repo has no .testchimp/project.json (older repos still use " +
     ".testchimp/creds.json): " +
     skillThenConnectGuidance(only?.projectName, only?.projectId)
   );
@@ -97,6 +112,7 @@ export function listProjectsNextStep(ownProjects: OwnProject[]): string {
 /** create-project nextStep after a project exists (id/name filled when the response has them). */
 export function createProjectNextStep(projectId?: string, projectName?: string): string {
   return (
+    `${CHAT_ONLY_PROJECT_ID_GUIDANCE} ` +
     `If the TestChimp skill is available, run ${connectProjectCommand(projectName)}. ` +
     `${skillJustInstalledGuidance()} ${bindWithoutSkillGuidance(projectId)}`
   );
@@ -108,7 +124,9 @@ export function createProjectNextStep(projectId?: string, projectName?: string):
  */
 export function noProjectBoundGuidance(): string {
   return (
-    "This tool needs a TestChimp project bound to this repo (.testchimp/project.json). " +
+    "This tool needs a TestChimp projectId. " +
+    CHAT_ONLY_PROJECT_ID_GUIDANCE +
+    " In a repository, bind via .testchimp/project.json. " +
     skillThenConnectGuidance() +
     " If the account has no project of its own, confirm a name with the user and call create-project first; " +
     "never create a project they did not ask for."
@@ -229,7 +247,8 @@ export function looksLikeBackendNoProjectError(status: number, body: string, mes
 /** Binding rules that stay at the end of hosted initialize instructions. */
 const BINDING_RULES =
   "Project binding on every tool: prefer projectId from the repo's .testchimp/project.json (older repos: " +
-  "creds.json); it is not a secret. Pass projectId on every call when working in a repo. Use projectApiKey " +
+  "creds.json); it is not a secret. Pass projectId on every call when working in a repo. In chat-only with no " +
+  "repository, pass projectId from list-projects; do not write the repo file. Use projectApiKey " +
   "only when you must look up a repo's projectId via get-project-credentials (key present, no projectId), or " +
   "when a QA bot requires the key on every call except get-bot-credentials, get-project-credentials and " +
   "get-bot-compat. Prefer projectId over projectApiKey. Never print the key. QA bots also pass botId from " +
@@ -237,11 +256,12 @@ const BINDING_RULES =
 
 /** Sent to hosted clients (chat apps and coding agents) on initialize. */
 export const HOSTED_SERVER_INSTRUCTIONS =
-  "When starting work with TestChimp, call list-projects and follow its next_step if it has one. Before " +
-  "project-scoped work, if this repo has no .testchimp/project.json (older repos still use .testchimp/creds.json): " +
+  "When starting work with TestChimp, call list-projects and follow its next_step if it has one. " +
+  CHAT_ONLY_PROJECT_ID_GUIDANCE +
+  " Before project-scoped work in a repository, if this repo has no .testchimp/project.json (older repos still use .testchimp/creds.json): " +
   "install the TestChimp skill if missing (`" +
   SKILL_INSTALL_COMMAND +
-  "` in a coding agent once they agree; in a chat app with no repo, continue in a coding agent in the repo), " +
+  "` in a coding agent once they agree), " +
   "then run /testchimp connect-project (name optional; without it the skill lists projects and shows a picker). " +
   skillJustInstalledGuidance() +
   " " +
