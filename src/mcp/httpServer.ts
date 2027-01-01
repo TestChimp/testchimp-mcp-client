@@ -13,6 +13,7 @@ export const MAX_MCP_BODY_BYTES = 1024 * 1024;
 const PROTECTED_RESOURCE_PATH = "/.well-known/oauth-protected-resource";
 const AUTH_SERVER_METADATA_PATH = "/.well-known/oauth-authorization-server";
 const AI_CATALOG_PATH = "/.well-known/ai-catalog.json";
+const OPENAI_APPS_CHALLENGE_PATH = "/.well-known/openai-apps-challenge";
 const SERVER_CARD_PATH = "/mcp/server-card";
 const AUTH_SERVER_METADATA_TTL_MS = 5 * 60 * 1000;
 const SCOPE = "testchimp";
@@ -71,6 +72,20 @@ function sendJson(res: ServerResponse, status: number, body: unknown, headers: R
     ...headers,
   });
   res.end(payload);
+}
+
+/** Exact OpenAI plugin domain-verification token; empty or unset means this host is not verifying yet. */
+function openaiAppsChallengeToken(): string | undefined {
+  const token = process.env.OPENAI_APPS_CHALLENGE_TOKEN?.trim();
+  return token || undefined;
+}
+
+function sendPlainText(res: ServerResponse, body: string): void {
+  res.writeHead(200, {
+    "Content-Type": "text/plain",
+    "Content-Length": Buffer.byteLength(body),
+  });
+  res.end(body);
 }
 
 function jsonRpcError(res: ServerResponse, status: number, message: string, headers: Record<string, string> = {}): void {
@@ -265,6 +280,19 @@ async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
   }
   if (path === "/healthz") {
     sendJson(res, 200, { status: "ok" });
+    return;
+  }
+  if (path === OPENAI_APPS_CHALLENGE_PATH) {
+    const token = openaiAppsChallengeToken();
+    if (!token) {
+      sendJson(res, 404, { error: "Not found" });
+      return;
+    }
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      sendJson(res, 405, { error: "Method not allowed" }, { Allow: "GET" });
+      return;
+    }
+    sendPlainText(res, token);
     return;
   }
   if (path === SERVER_CARD_PATH) {
